@@ -620,6 +620,29 @@ def test_acting_on_verdicts_warns_that_it_is_experimental(tmp_path: Path) -> Non
     ]
 
 
+def test_a_sexual_word_file_flags_lines_like_the_category(tmp_path: Path) -> None:
+    """A word file named sexual.txt adds to the category, so its terms are evidence of sexual lines even
+    with the category off, as it ships; the layer gets the run's word list from the Pipeline."""
+    (tmp_path / "sexual.txt").write_text("my|his etchings\n", "utf-8")
+    (tmp_path / "vbr.toml").write_text('config_version = 1\n\n[lexicon]\nfiles = ["sexual.txt"]\n', "utf-8")
+    loaded = load_config(None, env={}, cwd=tmp_path, overrides={"transcription.device": "cpu"})
+    no_ffmpeg: Any = SimpleNamespace()
+    models = (lambda name, device: Classifier(), lambda name, device: pytest.fail("no judge on a CPU"))
+    layer = Pipeline(loaded, ui=StrictUI(), ff=no_ffmpeg, context_models=models).models.context_layer()
+    _, section = layer.run([], [Line(1.0, 3.0, "Come up and see my etchings.", cue=1)])
+    assert [(s["evidence"], s["certain"]) for s in section["sexual_lines"]] == [
+        (['phrase "my|his etchings"'], True)
+    ]
+
+
+def test_the_built_in_triggers_send_innuendo_to_the_judge(tmp_path: Path) -> None:
+    triggers = Phrases(load_config(None, env={}, cwd=tmp_path).config.context.triggers, "trigger")
+    line = "She wants to see my etchings, if you know what I mean."
+    assert triggers.find(line) == ["if you know what i mean"]
+    assert triggers.find("Or are you just happy to see me?") == ["happy to see me"]
+    assert triggers.find("The spice rack is full.") == []
+
+
 def test_a_gpu_that_pytorch_cannot_use_is_named_once(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     cpu_only = SimpleNamespace(cuda=SimpleNamespace(is_available=lambda: False))
     monkeypatch.setitem(sys.modules, "torch", cpu_only)

@@ -33,6 +33,7 @@ from video_beep_remover.context.models import (
     gpu_memory_gb,
     torch_device,
 )
+from video_beep_remover.detect.lexicon import Lexicon, compile_lexicon
 from video_beep_remover.models import CensorInterval, Detection, Word
 from video_beep_remover.ui import UI
 
@@ -107,9 +108,12 @@ class ContextLayer:
         *,
         device: str,
         cache_dir: Path | None,
+        lexicon: Lexicon | None = None,
         classifier_factory: ModelFactory | None = None,
         judge_factory: ModelFactory | None = None,
     ) -> None:
+        """`lexicon`: the run's word list, whose `sexual` terms, word files included, count as evidence for
+        sexual lines whether the category is enabled or not; compiled from `config` when not given."""
         settings = config.context
         self.settings = Settings(
             ambiguous=frozenset(term.casefold() for term in settings.ambiguous),
@@ -118,8 +122,8 @@ class ContextLayer:
             profane_above=settings.profane_above,
             min_heard=settings.min_heard,
         )
-        sexual = config.lexicon.categories.get("sexual")
-        self.phrases = rules.Phrases(sexual.terms if sexual else [], "sexual")
+        lexicon = lexicon or compile_lexicon(config.lexicon)
+        self.phrases = rules.Phrases(lexicon.category_terms("sexual"), "sexual")
         self.triggers = rules.Phrases(settings.triggers, "trigger")
         self.device = device
         self.harmless = settings.harmless

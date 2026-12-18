@@ -1,0 +1,42 @@
+{"text": "Call me Ishmael. I'm reading Moby Dick.", "term": "dick|dicks", "word": "Dick", "use": "harmless"}
+{"text": "Dick Grayson grew up in the circus.", "term": "dick|dicks", "word": "Dick", "use": "harmless"}
+{"text": "He showed her his dick.", "term": "dick|dicks", "word": "dick", "use": "profane"}
+{"text": "Don't be such a dick.", "term": "dick|dicks", "word": "dick", "use": "profane"}
+{"text": "Cock the gun and wait for my signal.", "term": "cock|cocks", "word": "Cock", "use": "harmless"}
+{"text": "The cock crowed at dawn.", "term": "cock|cocks", "word": "cock", "use": "harmless"}
+{"text": "She grabbed his cock.", "term": "cock|cocks", "word": "cock", "use": "profane"}
+{"text": "The old pussy cat slept by the fire.", "term": "pussy|pussies", "word": "pussy", "use": "harmless"}
+{"text": "Don't be a pussy, just jump.", "term": "pussy|pussies", "word": "pussy", "use": "profane"}
+{"text": "We hung glass balls on the Christmas tree.", "term": "balls", "use": "harmless"}
+{"text": "The kids kicked the balls around the yard.", "term": "balls", "use": "harmless"}
+{"text": "He got kicked right in the balls.", "term": "balls", "use": "profane"}
+{"text": "Grow some balls and ask her out.", "term": "balls", "use": "profane"}
+{"text": "The baby's bottle needs a new nipple.", "term": "nipple|nipples", "word": "nipple", "use": "harmless"}
+{"text": "Her nipples showed through the wet shirt.", "term": "nipple|nipples", "word": "nipples", "use": "profane"}
+{"text": "The erection of the cathedral took a century.", "term": "erection|erections", "word": "erection", "use": "harmless"}
+{"text": "He couldn't hide his erection.", "term": "erection|erections", "word": "erection", "use": "profane"}
+{"text": "The thieves stole the family jewels from the safe.", "term": "family jewels", "use": "harmless"}
+{"text": "The ball hit him right in the family jewels.", "term": "family jewels", "use": "profane"}
+{"text": "Is it a boy or a girl? We don't know the sex yet.", "term": "sex", "use": "harmless"}
+{"text": "All he ever thinks about is sex.", "term": "sex", "use": "profane"}
+{"text": "Have you ever joined the mile high club?", "sexual": true}
+{"text": "Is that a rocket in your pocket, or are you just happy to see me?", "sexual": true}
+{"text": "Is that a gun in your pocket, or are you just happy to see me?", "sexual": true}
+{"text": "Nice tits.", "sexual": true}
+{"text": "He woke up with morning wood.", "sexual": true}
+{"text": "Want to come in for a nightcap?", "sexual": true}
+{"text": "Check out the rack on her.", "sexual": true}
+{"text": "Netflix and chill?", "sexual": true}
+{"text": "He keeps his junk in those tight jeans.", "sexual": true}
+{"text": "We got lucky last night, if you know what I mean.", "sexual": true}
+{"text": "The rocket launch was delayed until morning.", "sexual": false}
+{"text": "I found a coin in my pocket.", "sexual": false}
+{"text": "I'm so happy to see you again.", "sexual": false}
+{"text": "Your package arrived this morning.", "sexual": false}
+{"text": "Throw that junk in the trash.", "sexual": false}
+{"text": "Put the spices back on the rack.", "sexual": false}
+{"text": "We got lucky with the weather.", "sexual": false}
+{"text": "I'll pick up some chicken breasts for dinner.", "sexual": false}
+{"text": "Don't be so hard on yourself.", "sexual": false}
+{"text": "She had a nightcap and went to sleep.", "sexual": false}
+{"text": "You know what I mean?", "sexual": false}

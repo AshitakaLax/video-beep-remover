@@ -49,14 +49,16 @@ def test_prompt_settings() -> None:
     lexicon = compile_lexicon(
         LexiconConfig(
             categories={
-                "strong": Category(terms=["*fuck*", "son of a bitch", "re:^f+", "*shit*", "christ's"]),
+                "strong": Category(
+                    terms=["*fuck*", "son of a bitch", "re:^f+", "*shit*", "christ's", "tits|boobs"]
+                ),
                 "off": Category(enabled=False, terms=["damn"]),
             }
         )
     )
     assert build_prompt("", lexicon) is None
     assert build_prompt("Custom words.", lexicon) == "Custom words."
-    assert build_prompt("auto", lexicon) == "Fuck, shit."
+    assert build_prompt("auto", lexicon) == "Fuck, shit, tits."
 
 
 def test_auto_model_depends_on_device_strategy_and_language(monkeypatch: pytest.MonkeyPatch) -> None:

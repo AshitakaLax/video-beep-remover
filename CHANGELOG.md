@@ -10,7 +10,8 @@ The first release: the complete v1 of [the design](https://github.com/AshitakaLa
 
 ### Finding words
 
-- A configurable word list with categories, wildcards, phrases, an allow list and masked spellings such as `f***` (`[lexicon]`).
+- A configurable word list with categories, wildcards, phrases, an allow list and masked spellings such as `f***` (`[lexicon]`). A word in a term can list alternatives, as in `rocket in my|your pocket`.
+- Word files (`lexicon.files`) add to the built-in list: a file named after a category, such as `sexual.txt`, adds its terms to that category, and any other file is a category of its own.
 - Speech recognition with faster-whisper, on an NVIDIA GPU or the CPU; the `[gpu]` extra installs the CUDA libraries it needs on Linux. On Windows it uses those of PyTorch's CUDA build, with nothing added to `PATH`, and they keep the cuDNN copy faster-whisper's library ships from breaking PyTorch's.
 - Three strategies:
   - `hybrid` (the default) transcribes around subtitle lines with listed words, plus any speech no subtitle covers.
@@ -50,7 +51,7 @@ The first release: the complete v1 of [the design](https://github.com/AshitakaLa
   - Each ambiguous listed word gets a verdict: profane, probably harmless ("the nine circles of hell"), or unsure.
   - Lines that look sexual are listed with their evidence: explicit wording, phrases, sound descriptions such as `[moaning]`, and innuendo the judge recognizes.
 - Opt-in, experimental actions on the verdicts: `context.harmless = "keep"` leaves uses judged harmless unmuted, and `context.sexual = "mute"` mutes whole lines flagged as sexual. Only subtitle lines that were heard in the audio can show a use as harmless, which defeats notes and answers written into subtitles to sway the judge.
-- A `sexual` word category of phrases of a sexual nature, off by default.
+- A `sexual` word category, off by default: phrases and words of a sexual nature, such as "mile high club", and words for sexual body parts. Those with innocent senses too ("Moby Dick", "cock the gun") are in `context.ambiguous`, so the judge checks how they are meant; slang that is usually innocent ("package", "junk") only sends a line to the judge (`context.triggers`). A word file named `sexual.txt` adds to the category, and its terms count as evidence of sexual lines too. With the category off, a masked word that stands for one of its words, such as `d**k`, stays audible, like the word itself.
 - `scripts/evaluate_context.py`, a labelled set of 71 lines and a set of crafted lines, to measure the context layer.
 - `context.judge = "api"` asks a service online instead of a local judge (`[context.api]`): Google's Gemini API (`gemini-3.5-flash-lite`, which has a free tier), Jev's decision API, or any OpenAI-compatible chat API. Only the lines asked about are sent; `--offline` turns it off. An unanswered question mutes the word, and a service that fails three questions in a row isn't asked again in that run.
 - `context.api.fallback_models` lists more models of the same service, as Gemini's free tier limits each one separately: while one is rate-limited or overloaded, the next answers, and one out of its daily quota is skipped for the run.

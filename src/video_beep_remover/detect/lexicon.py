@@ -10,6 +10,7 @@ from video_beep_remover.detect.normalize import collapse_runs, fold
 from video_beep_remover.errors import ConfigError
 
 WILDCARD = r"[\w']*"
+ALTERNATIVE = "|"  # separates the words one pattern allows: "my|your"
 REGEX_PREFIX = "re:"
 MASKED_CATEGORY = "masked"
 # Endings tried when guessing which listed word a masked token such as "f***ing" stands for.
@@ -23,10 +24,15 @@ class TermError(ValueError):
 
 @dataclass(frozen=True)
 class WordPattern:
-    text: str  # normalized pattern, e.g. "*fuck*"
+    text: str  # normalized pattern, e.g. "*fuck*" or "my|your"
     regex: re.Pattern[str]
     target: bool = False  # [bracketed] word: the part of a phrase that gets censored
     search: bool = False  # re: terms search inside the word; other patterns must match all of it
+
+    @property
+    def alternatives(self) -> tuple[str, ...]:
+        """The words the pattern allows, each of which may hold wildcards: "my|your" -> ("my", "your")."""
+        return (self.text,) if self.search else tuple(self.text.split(ALTERNATIVE))
 
     def matches(self, forms: Sequence[str]) -> bool:
         test = self.regex.search if self.search else self.regex.fullmatch
@@ -55,11 +61,15 @@ def parse_word(word: str) -> WordPattern:
     if target:
         word = word[1:-1]
     text = _normalize_pattern(word)
-    if not text.replace("*", ""):
-        raise TermError("a word needs at least one letter besides wildcards")
-    variants = [text]
-    if "-" in text and text.replace("-", "").replace("*", ""):
-        variants.append(text.replace("-", ""))
+    variants: list[str] = []
+    for alternative in text.split(ALTERNATIVE):
+        if not alternative:
+            raise TermError("an alternative is empty: write them as my|your, without spaces")
+        if not alternative.replace("*", ""):
+            raise TermError("a word needs at least one letter besides wildcards")
+        variants.append(alternative)
+        if "-" in alternative and alternative.replace("-", "").replace("*", ""):
+            variants.append(alternative.replace("-", ""))
     regex = "|".join(WILDCARD.join(re.escape(part) for part in variant.split("*")) for variant in variants)
     return WordPattern(text=text, regex=re.compile(regex), target=target)
 
@@ -78,8 +88,12 @@ def parse_term(text: str, category: str) -> Term:
     return Term(raw, category, tuple(parse_word(word) for word in raw.split()))
 
 
-def _literal_letters(pattern: WordPattern) -> int:
-    return sum(ch.isalpha() for ch in pattern.text)
+def _broad(pattern: WordPattern) -> bool:
+    """Whether a wildcard in the pattern has fewer than three literal letters to anchor it."""
+    return not pattern.search and any(
+        "*" in alternative and sum(ch.isalpha() for ch in alternative) < 3
+        for alternative in pattern.alternatives
+    )
 
 
 def _samples(term: Term) -> tuple[str, ...]:
@@ -88,8 +102,9 @@ def _samples(term: Term) -> tuple[str, ...]:
         pattern = term.words[index]
         if pattern.search:
             continue
-        core = pattern.text.replace("*", "")
-        words.extend(core + suffix for suffix in _SAMPLE_SUFFIXES)
+        for alternative in pattern.alternatives:
+            core = alternative.replace("*", "")
+            words.extend(core + suffix for suffix in _SAMPLE_SUFFIXES)
     return tuple(words)
 
 
@@ -102,6 +117,11 @@ class Lexicon:
     category_samples: tuple[tuple[str, bool, tuple[str, ...]], ...]  # (category, enabled, samples)
     categories: tuple[str, ...]  # enabled category names, in config order
     warnings: tuple[str, ...]
+    listed: tuple[tuple[str, tuple[str, ...]], ...]  # every category's terms as written, enabled or not
+
+    def category_terms(self, name: str) -> tuple[str, ...]:
+        """A category's terms as written, word files included, whether it is enabled or not."""
+        return next((terms for category, terms in self.listed if category == name), ())
 
     def is_allowed(self, forms: Sequence[str]) -> bool:
         return any(pattern.matches(forms) for pattern in self.allow)
@@ -149,6 +169,21 @@ def read_word_file(path: Path) -> list[str]:
     return terms
 
 
+def _sources(config: LexiconConfig, base_dir: Path | None = None) -> list[tuple[str, bool, list[str]]]:
+    """Each category's name, whether it is enabled, and its terms. A word file named after a category
+    (sexual.txt) adds its terms to that category; any other file is a category of its own, named after
+    the file, and enabled."""
+    sources = {name: (category.enabled, list(category.terms)) for name, category in config.categories.items()}
+    for file in config.files:
+        path = Path(file).expanduser()
+        if not path.is_absolute():
+            path = (base_dir or Path.cwd()) / path
+        if not path.is_file():
+            raise ConfigError(f"lexicon.files: word file not found: {path}")
+        sources.setdefault(path.stem, (True, []))[1].extend(read_word_file(path))
+    return [(name, enabled, terms) for name, (enabled, terms) in sources.items()]
+
+
 def compile_lexicon(
     config: LexiconConfig,
     *,
@@ -157,17 +192,7 @@ def compile_lexicon(
 ) -> Lexicon:
     """Compile enabled categories. `only` (from --categories) enables exactly the named categories."""
     wanted = None if only is None else [name.strip() for name in only if name.strip()]
-    sources: list[tuple[str, bool, list[str]]] = [
-        (name, category.enabled, list(category.terms)) for name, category in config.categories.items()
-    ]
-    for file in config.files:
-        path = Path(file).expanduser()
-        if not path.is_absolute():
-            path = (base_dir or Path.cwd()) / path
-        if not path.is_file():
-            raise ConfigError(f"lexicon.files: word file not found: {path}")
-        sources.append((path.stem, True, read_word_file(path)))
-
+    sources = _sources(config, base_dir)
     known = [name for name, _, _ in sources]
     if wanted is not None:
         unknown = sorted(set(wanted) - set(known))
@@ -189,7 +214,7 @@ def compile_lexicon(
                 raise ConfigError(f"lexicon category {name!r}, term {raw!r}: {exc}") from exc
             compiled.append(term)
             for word in term.words:
-                if not word.search and "*" in word.text and _literal_letters(word) < 3:
+                if _broad(word):
                     warnings.append(
                         f"term {raw!r} in category {name!r} has fewer than three literal letters "
                         "and may match many innocent words"
@@ -230,4 +255,5 @@ def compile_lexicon(
         category_samples=tuple(samples),
         categories=tuple(name for name, enabled, _ in sources if enabled),
         warnings=tuple(dict.fromkeys(warnings)),
+        listed=tuple((name, tuple(terms)) for name, _, terms in sources),
     )
