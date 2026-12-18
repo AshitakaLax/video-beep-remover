@@ -25,6 +25,14 @@ def test_the_schema_defaults_are_the_packaged_ones(tmp_path: Path) -> None:
     assert built == packaged
 
 
+def test_every_ambiguous_term_is_listed_as_written(tmp_path: Path) -> None:
+    """context.ambiguous names terms exactly as the word list writes them. One that differs, such as
+    "dick" for "dick|dicks", would quietly make the term certain evidence of a sexual line."""
+    config = load_config(env={}, cwd=tmp_path).config
+    listed = {term.casefold() for category in config.lexicon.categories.values() for term in category.terms}
+    assert [term for term in config.context.ambiguous if term.casefold() not in listed] == []
+
+
 def test_defaults_load_without_a_config_file(tmp_path: Path) -> None:
     loaded = load_config(env={}, cwd=tmp_path)
     assert loaded.source is None

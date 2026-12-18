@@ -34,6 +34,7 @@ from typing import Any
 from video_beep_remover.config import load_config
 from video_beep_remover.context import ContextLayer
 from video_beep_remover.context.lines import Line
+from video_beep_remover.detect.lexicon import compile_lexicon
 from video_beep_remover.models import Detection, Word
 
 DEFAULT_SET = Path(__file__).parent / "data" / "context_lines.jsonl"
@@ -72,13 +73,15 @@ def main() -> None:
         overrides["context.judge"] = ""
     elif args.judge:
         overrides["context.judge"] = args.judge
-    config = load_config(args.config, overrides=overrides).config
+    loaded = load_config(args.config, overrides=overrides)
+    config = loaded.config
     device = args.device if args.device != "auto" else config.transcription.device
     if device == "auto":
         from video_beep_remover.asr.faster_whisper import cuda_available
 
         device = "cuda" if cuda_available() else "cpu"
-    layer = ContextLayer(config, device=device, cache_dir=None)
+    lexicon = compile_lexicon(config.lexicon, base_dir=loaded.base_dir)
+    layer = ContextLayer(config, device=device, cache_dir=None, lexicon=lexicon)
     print(f"classifier {layer.classifier_name}, judge {layer.judge_name or 'none'}, on {device}")
 
     rows = read_set(args.lines)

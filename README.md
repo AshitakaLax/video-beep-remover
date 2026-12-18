@@ -131,12 +131,12 @@ $ vbr scan movie.mkv --context --review-srt
 - **Harmless uses.** Each listed word gets a verdict: `profane`, `harmless` (e.g. "the nine circles of hell", or a donkey called an ass) or `unsure`. Only words listed in `context.ambiguous` are checked; the rest are profane by definition. A use is called harmless only when a small language model (the *judge*) says so *and* a toxicity classifier finds the line clean. Anything unsure counts as profane.
 - **Sexual lines.** Lines that look sexual are listed, with their evidence:
   - a classifier score for explicit lines;
-  - phrases from the `sexual` word category, such as "have sex" and "sleep with";
+  - phrases and words from the `sexual` word category, such as "have sex", "mile high club" and words for sexual body parts;
   - SDH sound descriptions such as `[moaning]`;
   - the judge, for innuendo.
 
-  Phrases with an innocent sense too ("hook up the printer") only make a line *possibly* sexual on their own.
-- **The `sexual` category** of phrases is off by default. Turn it on (`[lexicon.categories.sexual] enabled = true`) to mute its phrases like any listed word.
+  Phrases with an innocent sense too ("hook up the printer", "Moby Dick") only make a line *possibly* sexual on their own. Slang that is usually innocent ("package", "junk") and markers of innuendo ("if you know what I mean") are `context.triggers`: they never count as evidence, but they make the judge read the line.
+- **The `sexual` category** is off by default. Turn it on (`[lexicon.categories.sexual] enabled = true`) to mute its phrases and words like any listed word. Its words with innocent senses too ("cock the gun", "Christmas balls") are muted as well, unless the judge calls a use harmless and `harmless = "keep"` is set. To add terms of your own, put them in a file named `sexual.txt` and list it in `lexicon.files`: it adds to the category, and its terms count as evidence too.
 - **GPU or CPU.** The classifier (about 500 MB) is fast on a CPU. The judge (Qwen3-4B-Instruct by default) runs by default only on an NVIDIA GPU with at least 9 GB of memory: its weights alone take 7.5 GB. vbr checks, and on a smaller GPU it runs without a judge and says why. On a CPU the judge takes 20–35 s per question, so without a GPU vbr skips it too. Set `context.judge` to a model name to run one anyway, or to `""` to never run one. Without a judge, nothing is called harmless, and an ambiguous word such as "hell" is never replaced, only muted.
 - **A judge online.** Without a big enough GPU, `context.judge = "api"` asks a service instead, set in `[context.api]`:
   - `provider = "gemini"` (the default): Google's Gemini API, `gemini-3.5-flash-lite`. Its free tier needs only a key from Google AI Studio; Google may use what is sent on the free tier to improve its products. The free tier limits each model's requests per minute and per day separately, so `fallback_models` can list more of the models your key may use, in order of preference. While one is rate-limited or overloaded, the next answers; one whose daily quota is spent is skipped for the rest of the run. vbr waits as long as Gemini asks only when every model is busy, and the report counts each model's answers (`judge_models`).
@@ -213,7 +213,7 @@ $ vbr config check    # validates it and compiles the word list
 $ vbr config show     # prints the effective configuration (secrets redacted)
 ```
 
-The word list supports whole words, `*` wildcards, phrases, `[bracketed]` targets inside a phrase (for example `oh my [god]`), regular expressions and an allowlist. Words masked as `f***` are detected too. A config file that defines its own categories replaces the built-in list.
+The word list supports whole words, `*` wildcards, phrases, alternatives for one word (`rocket in my|your pocket`), `[bracketed]` targets inside a phrase (for example `oh my [god]`), regular expressions and an allowlist. Words masked as `f***` are detected too. A config file that defines its own categories replaces the built-in list. To add to it instead, list word files in `lexicon.files`, one term per line: a file named after a category (`sexual.txt`) adds to that category, and any other file is a category of its own.
 
 ## Develop
 
@@ -240,7 +240,7 @@ $ python scripts/evaluate.py /tmp/vbr-eval --set censor.pad_after_ms=200 --cache
 
 Synthetic speech is far cleaner than a film's soundtrack, so this set catches regressions and systematic effects but can't tune the defaults for real films. On it, every strategy mutes every word it detects, with no false positives; `hybrid` fully mutes 94 % of the listed words, and what it misses are words the subtitles softened into ordinary words. It also showed that Whisper places word ends up to 230 ms early, which is why `censor.pad_after_ms` is 200. Details are in [Appendix C of the design](https://github.com/AshitakaLax/video-beep-remover/blob/main/docs/DESIGN.md#appendix-c-evaluation-on-the-synthetic-set).
 
-`scripts/evaluate_context.py` scores [context analysis](#context-analysis-preview) on labelled lines, such as the 71 in `scripts/data/context_lines.jsonl` (the script's docstring has the format). It reports how many harmless uses are recognized, whether a profane use is ever called harmless, and how many sexual lines are flagged. `--no-judge` runs the rules and the classifier alone.
+`scripts/evaluate_context.py` scores [context analysis](#context-analysis-preview) on labelled lines, such as the 71 in `scripts/data/context_lines.jsonl`, or the sexual slang and its innocent look-alikes in `scripts/data/context_slang.jsonl` (the script's docstring has the format). It reports how many harmless uses are recognized, whether a profane use is ever called harmless, and how many sexual lines are flagged. `--no-judge` runs the rules and the classifier alone.
 
 ## License
 

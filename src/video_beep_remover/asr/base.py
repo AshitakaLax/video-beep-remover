@@ -55,7 +55,7 @@ def build_prompt(setting: str, lexicon: Lexicon) -> str | None:
     for term in lexicon.terms:
         if len(term.words) != 1 or term.words[0].search:
             continue
-        core = term.words[0].text.replace("*", "")
+        core = term.words[0].alternatives[0].replace("*", "")
         if core.isalpha() and core not in words:
             words.append(core)
         if len(words) == PROMPT_WORDS:

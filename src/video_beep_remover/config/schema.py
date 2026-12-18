@@ -125,10 +125,16 @@ _AMBIGUOUS = [
     "sleep with", "sleeping with", "slept with", "sleeps with", "sleep together", "slept together",
     "sleeping together", "hook up", "hooked up", "hooking up", "go down on", "went down on",
     "going down on", "get it on", "getting it on", "take off your clothes", "take your clothes off",
+    "sex", "dick|dicks", "cock|cocks", "pussy|pussies", "balls", "pecker|peckers", "knockers",
+    "nipple|nipples", "erection|erections", "family jewels",
 ]  # fmt: skip
 _TRIGGERS = [
     "bed", "naked", "nude", "undress*", "sexy", "seduc*", "virgin*", "lover*", "aroused", "horny",
     "spend the night", "come upstairs", "your place or mine", "take it off",
+    "if you know what i mean", "happy to see me", "get|got|getting lucky", "make|making|made out with",
+    "making out", "nightcap", "quickie", "screwing", "humping", "kinky", "lingerie", "stripper*",
+    "strip club|clubs", "breast|breasts", "crotch", "groin", "package", "junk", "nice|great rack", "jugs",
+    "melons", "hooters", "wiener", "manhood",
 ]  # fmt: skip
 
 

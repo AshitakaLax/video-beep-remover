@@ -23,11 +23,15 @@ offline = false                     # true = no network: skip every online subti
 #   bitch*            word starting with "bitch" (bitch, bitches, bitchy)
 #   *shit*            any word containing "shit" (bullshit, shitty, dipshit)
 #   son of a bitch    phrase: consecutive words, each may use wildcards
+#   lost my|your keys phrase with alternatives: "|" lists the words allowed in one place
 #   oh my [god]       phrase that gives context, but only the [bracketed] words are censored
 #   re:^f+u+c+k+      regular expression (escape hatch; applied to one normalized word)
 [lexicon]
 language = "en"
-# Extra word-list files: one term per line, same syntax as `terms`, '#' starts a comment.
+# Extra word-list files: one term per line, same syntax as `terms`, '#' starts a comment. A file named
+# after a category below (sexual.txt) adds its terms to that category; any other file is a category of
+# its own, named after the file, and enabled. Defining a category in your own config instead replaces
+# all the built-in ones.
 files = []
 # Never censor these, even when a wildcard term matches them (e.g. "bastard*", "wank*").
 allow = ["bastardiz*", "wankel*"]
@@ -58,9 +62,11 @@ terms = ["goddamn*", "god damn*", "god dammit", "jesus christ", "oh my [god]", "
 enabled = true
 terms = []                          # add your own
 
-# Phrases of a sexual nature. Off by default: turning it on mutes them. Either way, context analysis
-# (below) reports the lines they occur in. Several have innocent senses too ("I sleep with the window
-# open"); context.ambiguous lists those, so the context layer checks how they are meant.
+# Phrases and words of a sexual nature, and words for sexual body parts. Off by default: turning it on
+# mutes them. Either way, context analysis (below) reports the lines they occur in. Several have
+# innocent senses too ("I sleep with the window open", "Moby Dick"); context.ambiguous lists those, so
+# the context layer checks how they are meant. Slang that is usually innocent ("package", "junk") is
+# never listed here: context.triggers has it, so the judge reads the line instead.
 [lexicon.categories.sexual]
 enabled = false
 terms = [
@@ -76,6 +82,14 @@ terms = [
   "take off your clothes", "take your clothes off", "get it on", "getting it on",
   "in the sack with", "roll in the hay", "lose my virginity", "lost my virginity",
   "lose your virginity", "lost her virginity", "lost his virginity",
+  "mile high club", "mile-high club", "rocket in my|your|his|her pocket", "netflix and chill",
+  "sex toy|toys", "threesome|threesomes", "foreplay", "orgasm*", "masturbat*", "porn*",
+  "dildo|dildos", "condom|condoms", "morning wood", "blue balls", "boner|boners", "hard-on|hard-ons",
+  "penis|penises", "vagina|vaginas", "genitals|genitalia", "testicle|testicles", "scrotum", "clitoris",
+  "clit", "tits|titties|titty", "boobs|boobies", "schlong|schlongs", "trouser snake|snakes",
+  # Innocent senses too ("cock the gun", "Christmas balls"), so also in context.ambiguous:
+  "sex", "dick|dicks", "cock|cocks", "pussy|pussies", "balls", "pecker|peckers", "knockers",
+  "nipple|nipples", "erection|erections", "family jewels",
 ]
 
 # Words that subtitles often use *instead of* profanity. A cue containing one of these is
@@ -197,10 +211,16 @@ ambiguous = [                       # listed terms, as written above, with innoc
   "sleep with", "sleeping with", "slept with", "sleeps with", "sleep together", "slept together",
   "sleeping together", "hook up", "hooked up", "hooking up", "go down on", "went down on",
   "going down on", "get it on", "getting it on", "take off your clothes", "take your clothes off",
+  "sex", "dick|dicks", "cock|cocks", "pussy|pussies", "balls", "pecker|peckers", "knockers",
+  "nipple|nipples", "erection|erections", "family jewels",
 ]
-triggers = [                        # words that make the judge check a line for innuendo
+triggers = [                        # words that make the judge check a line for innuendo; never muted
   "bed", "naked", "nude", "undress*", "sexy", "seduc*", "virgin*", "lover*", "aroused", "horny",
   "spend the night", "come upstairs", "your place or mine", "take it off",
+  "if you know what i mean", "happy to see me", "get|got|getting lucky", "make|making|made out with",
+  "making out", "nightcap", "quickie", "screwing", "humping", "kinky", "lingerie", "stripper*",
+  "strip club|clubs", "breast|breasts", "crotch", "groin", "package", "junk", "nice|great rack", "jugs",
+  "melons", "hooters", "wiener", "manhood",
 ]
 min_sexual_score = 0.5              # classifier score from which a line counts as sexual
 clean_below = 0.3                   # a use can be harmless only if the line scores below this
