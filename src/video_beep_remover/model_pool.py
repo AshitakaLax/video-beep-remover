@@ -162,6 +162,7 @@ class ModelPool:
                 self.config,
                 device=self.device(),
                 cache_dir=cache_root(self.config) / "context",
+                lexicon=self.lexicon,
                 classifier_factory=classifier,
                 judge_factory=judge,
             )

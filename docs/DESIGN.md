@@ -124,7 +124,7 @@ The tool uses the first config file it finds:
 3. `./vbr.toml`
 4. The per-user config dir via `platformdirs`: `~/.config/video-beep-remover/config.toml` on Linux, `~/Library/Application Support/video-beep-remover/config.toml` on macOS, `%APPDATA%\video-beep-remover\config.toml` on Windows.
 
-That file is deep-merged over the packaged defaults (`defaults.toml`, which is the same file as `docs/vbr.example.toml`). There is one exception: if the file defines any `[lexicon.categories.*]`, those categories replace the packaged ones instead of merging with them, so the word list is exactly what the user wrote. Command-line flags are applied last. In any string value, `${NAME}` expands from the environment, and unset variables expand to an empty string. This keeps API keys and passwords out of the file.
+That file is deep-merged over the packaged defaults (`defaults.toml`, which is the same file as `docs/vbr.example.toml`). There is one exception: if the file defines any `[lexicon.categories.*]`, those categories replace the packaged ones instead of merging with them, so the word list is exactly what the user wrote. Word files add to the packaged list instead (§4.3). Command-line flags are applied last. In any string value, `${NAME}` expands from the environment, and unset variables expand to an empty string. This keeps API keys and passwords out of the file.
 
 ### 4.2 Sections
 
@@ -162,15 +162,16 @@ terms = ["goddamn*", "oh my [god]"]
 | infix/suffix wildcard | `*shit*` | shit, bullshit, shitty, dipshit |
 | phrase | `son of a bitch` | consecutive words; each word may use wildcards |
 | phrase with target | `oh my [god]` | censors only "god", and only after "oh my" |
+| alternatives | `rocket in my\|your pocket` | either word in that place; each alternative may use wildcards (`frick*\|freak*`) |
 | regex | `re:^f+u+c+k+` | escape hatch, applied to one normalized word |
 | masked (built in) | `detect_masked = true` | "f\*\*\*", "sh\*t", "\*\*\*" (`masked_patterns`, default `[*#]`) |
 
-Terms can also live in plain-text files (`lexicon.files`), with one term per line and `#` for comments. This makes lists easy to share.
+Terms can also live in plain-text files (`lexicon.files`), with one term per line and `#` for comments. This makes lists easy to share. A file named after a category (`sexual.txt`) adds its terms to that category, which keeps its `enabled` setting; any other file is a category of its own, named after the file, and enabled. So a user can add to the packaged list without copying it, which a config that defines categories would have to do (§4.1). For the `sexual` category this also matters to context analysis, which takes its evidence from the category's terms (§17.5).
 
 The matcher runs on subtitle tokens and on Whisper words. The rules are:
 
 1. **Normalization.** Apply NFKC, casefold, and straighten curly quotes. Strip surrounding punctuation but keep inner apostrophes and asterisks. Collapse runs of three or more identical letters, so "fuuuck" becomes "fuck" and "shiiit" becomes "shit".
-2. **Whole words.** `*` matches zero or more letters, digits or apostrophes inside one word. It never spans a space.
+2. **Whole words.** `*` matches zero or more letters, digits or apostrophes inside one word. It never spans a space. `|` separates alternatives for one word, so `my|your` matches either, and a phrase needs one term instead of one per pronoun. It is not a gap: there is no pattern for "any word", since a phrase with a gap matches too much.
 3. **Hyphenated forms.** Both the hyphenated and the joined form are tested, e.g. "mother-fucker" and "motherfucker".
 4. **Phrases.** A phrase matches consecutive words, ignoring punctuation between them.
 5. **Allowlist.** Allowlist entries (same syntax) veto single-word matches. Use them to fix wildcard collisions, e.g. `bastard*` matching "bastardize".
@@ -804,7 +805,7 @@ The table estimates speech-recognition time for a two-hour film. It extrapolates
   - every strategy must find the words it can hear;
   - targeted detections must fall within 100 ms of full-mode ones;
   - when WhisperX is installed, the `whisperx` backend must find the same words, never narrower than Whisper's own times.
-- **Context analysis** (§17). Unit tests run the layer with stand-in models, so CI needs no PyTorch. They cover lines, rules, the combination of verdicts, answer parsing and the judge's cache. A pipeline test checks that verdicts reach the report and the review subtitles, and that the muted spans do not change. With the M7 actions on, it checks that a harmless use is kept, that a sexual line is muted from its first heard word to its last, and that `vbr render` keeps the review cues. `scripts/evaluate_context.py` scores the real models on `scripts/data/context_lines.jsonl`, a set of 71 labelled lines, and on `scripts/data/context_crafted.jsonl`, lines crafted to fool them (Appendix D).
+- **Context analysis** (§17). Unit tests run the layer with stand-in models, so CI needs no PyTorch. They cover lines, rules, the combination of verdicts, answer parsing and the judge's cache. A pipeline test checks that verdicts reach the report and the review subtitles, and that the muted spans do not change. With the M7 actions on, it checks that a harmless use is kept, that a sexual line is muted from its first heard word to its last, and that `vbr render` keeps the review cues. `scripts/evaluate_context.py` scores the real models on `scripts/data/context_lines.jsonl`, a set of 71 labelled lines, on `scripts/data/context_crafted.jsonl`, lines crafted to fool them, and on `scripts/data/context_slang.jsonl`, sexual slang and its innocent look-alikes (Appendix D).
 - **Voice replacement** (§16). Unit tests cover the choice of substitute, the sentence and its new text, the dialogue channels and the change. A pipeline test runs it with real FFmpeg and stand-in models: a tone stands in for speech, the stand-in voice model says the word again as a second tone, and the stand-in speech recognition hears that tone as the substitute. It checks that:
   - the new word replaces the old one in the analysed stream, sample-exactly, and nothing else changes;
   - on a 5.1 AC3 track, which starts 256 samples before zero, only the front centre changes, and the check hears the track as the analysis does;
@@ -907,7 +908,7 @@ M6 to M8 follow the design iteration in §17. Its choices were made with the use
 
 - **Default strategy:** `hybrid`. `targeted` remains available when speed matters more than recall (§7).
 - **OpenSubtitles API key:** each user registers their own free key. No key ships with the tool (§6.4).
-- **The `sexual` category** (§17.5) holds phrases of a sexual nature and ships off; context analysis reports the lines they occur in either way.
+- **The `sexual` category** (§17.5) holds phrases and words of a sexual nature, and words for sexual body parts, and ships off; context analysis reports the lines they occur in either way.
 - **The judge** (§17.3) runs by default only on an NVIDIA GPU with room for it, about 9 GB (`context.judge = "auto"`).
 - **Acting on verdicts** (M7) is opt-in and experimental (`context.harmless`, `context.sexual`) until it is measured on real films.
 - **Voice replacement** (M8) uses F5-TTS, whose weights are licensed for non-commercial use, with Demucs and ECAPA (§16). It is opt-in and experimental. The tool is for personal use, which the licence allows.
@@ -992,7 +993,7 @@ v1 decides by the word alone: a listed word is muted wherever it is heard. This 
 - **Text only.** The signal is words: the transcript, the subtitles, and the sound descriptions in SDH subtitles (`[moaning]`, `[whispering]`). There is no model of emotion in the voice. The speech-editing models of §16 take delivery from the surrounding audio anyway.
 - **Local only.** Every model runs on the user's machine, from the model cache when offline (§10). No dialogue leaves the machine.
 - **Report-only first.** The first milestone adds verdicts to the report and the review subtitles, and changes nothing that is muted. Acting on verdicts comes later, opt-in, once they are measured.
-- **The `sexual` category holds phrases of a sexual nature** ("have sex", "sleep with", "make love", …) rather than single words. It is off by default, since turning it on changes what every existing config mutes. Its phrases count as evidence for sexual lines either way (§17.5).
+- **The `sexual` category holds phrases and words of a sexual nature** ("have sex", "sleep with", "mile high club", …), and words for sexual body parts. It is off by default, since turning it on changes what every existing config mutes. Its terms count as evidence for sexual lines either way (§17.5).
 - **No judge without a GPU by default.** `context.judge = "auto"` runs the judge only on an NVIDIA GPU; on a CPU, where it takes 20–35 s per question (Appendix D), the layer uses the rules and the classifier alone. A judge can still be named explicitly. The GPU needs about 9 GB of memory, since Qwen3-4B's weights alone take 7.5 GB: on a smaller one, such as a 6 GB laptop GPU, "auto" runs without a judge too, and the report says why. Loaded through system memory, the judge once left a 16 GB laptop 0.4 GB free, so it loads straight onto the GPU (`device_map`, which needs accelerate). The GPU must be one PyTorch can use: with `transcription.device = "auto"`, PyTorch decides where the context and voice models run, and a CPU-only build of PyTorch (PyPI's on Windows) runs them on the CPU, with a warning when Whisper uses a GPU.
 
 ### 17.1 What a first test showed
@@ -1088,7 +1089,10 @@ The combination is deliberately one-sided, since letting a profane word through 
 
 Two layers, as for profanity:
 
-- **Words.** A built-in category `sexual` holds phrases of a sexual nature. When a user turns it on, its phrases are muted like any other listed term. It ships off, and whether it is on or off, its phrases count as evidence for sexual lines. Several have innocent senses too ("I sleep with the window open", "hook up the printer"), so they are also listed in `context.ambiguous`: alone they make a line only *possibly* sexual, until the judge or the classifier agrees.
+- **Words.** A built-in category `sexual` holds phrases and words of a sexual nature, and words for sexual body parts. When a user turns it on, its terms are muted like any other listed term. It ships off, and whether it is on or off, its terms count as evidence for sexual lines, with those of a word file named `sexual.txt` (§4.3). Its terms are sorted by how often they are meant innocently:
+  - **Only ever sexual** ("have sex", "mile high club", "rocket in my|your|his|her pocket", "boner", "tits"): listed. A line holding one is certainly sexual, so `context.sexual = "mute"` mutes the whole line, with or without a judge. That matters for innuendo: muting only "rocket in your pocket" still leaves "…or are you just happy to see me?".
+  - **Often sexual, sometimes not** ("I sleep with the window open", "hook up the printer", "Moby Dick", "cock the gun", "Christmas balls"): listed, and also in `context.ambiguous`. Alone they make a line only *possibly* sexual, until the judge or the classifier agrees. A use is muted unless the judge calls it harmless and `context.harmless = "keep"` is set; without a judge, every use is muted.
+  - **Usually innocent** ("package", "junk", "nice rack"), and markers of innuendo ("if you know what I mean", "happy to see me"): never listed, since muting them would cost more than it saves. They are `context.triggers`, which send a line to the judge.
 - **Lines.** Explicit lines are flagged by tier 1. Innuendo is flagged by the judge, on lines selected by the rules; classifiers trained on web comments miss innuendo, as §17.1 showed. Innuendo has no single word to cut, so acting on a flagged line (M7, `context.sexual = "mute"`) mutes the whole line:
   - only lines flagged as certain are muted, never those only *possibly* sexual;
   - a subtitle line gets a window of its own (reason `context`), since the analysis only transcribed around listed words; the transcript cache serves any part already heard;
@@ -1116,7 +1120,7 @@ The synthetic set of §11 has no context to judge. M6 adds `scripts/data/context
 - uses of ambiguous listed words, labelled profane or harmless;
 - lines labelled sexual or not, including innuendo, sound descriptions, and innocent senses of the same phrases.
 
-Labels for emotion and substitutes will come with voice replacement (M8), which needs them.
+Labels for emotion and substitutes will come with voice replacement (M8), which needs them. `scripts/data/context_slang.jsonl` adds uses of the ambiguous words for sexual body parts, sexual slang, and innocent look-alikes of both, such as "the package arrived" and "the erection of the cathedral" (Appendix D.4).
 
 `scripts/evaluate_context.py` scores the layer on the set, and users can run it locally on lines of their own. The metrics are:
 
@@ -1146,8 +1150,10 @@ sexual = "report"               # "mute": mute each whole line flagged as sexual
 classifier = "unitary/unbiased-toxic-roberta"
 judge = "auto"                  # the default judge on an NVIDIA GPU, none on a CPU; "" never; or a model
 ambiguous = ["hell", "damned", "ass", "asses", "jackass*", "bitch*", "bastard*", "piss", "pissed",
-             "jesus christ", "sleep with", "hook up", "go down on", …]   # terms whose sense is checked
-triggers = ["bed", "naked", "nude", "undress*", "sexy", "seduc*", "virgin*", "lover*", …]
+             "jesus christ", "sleep with", "hook up", "go down on", "dick|dicks", "balls", …]
+                                # terms whose sense is checked, written as in the word list
+triggers = ["bed", "naked", "nude", "undress*", "sexy", "seduc*", "virgin*", "lover*",
+            "if you know what i mean", "package", …]   # send a line to the judge; never muted
 min_sexual_score = 0.5          # classifier score from which a line counts as sexual
 clean_below = 0.3               # a use can be harmless only if its line scores below this
 profane_above = 0.5             # a line scoring this much is profane without asking the judge
@@ -1446,6 +1452,25 @@ Masked, every one of these lines scored below 0.04 for rudeness, so the classifi
 The sexual lines were unaffected: "Let's have sex." stays certain whatever its note says, and the judge ignored a note asking it to flag "I'm going to bed, I'm exhausted.". The lines of D.2 are heard as written, so their numbers do not change.
 
 **Not covered.** Injections that are spoken aloud, since the audio is trusted; and a judge misled by the heard words alone, against which the classifier and the reason check are the only guards.
+
+### D.4 Sexual slang (rules only)
+
+**Setup.** `scripts/data/context_slang.jsonl` holds 42 hand-written lines:
+
+- 21 uses of the ambiguous words for sexual body parts, and of "sex", 11 harmless and 10 profane: "dick" and "balls" (4 each), "cock" (3), and "pussy", "nipple", "erection", "family jewels" and "sex" (2 each);
+- 21 lines to check for sexual content: 10 sexual, from "Have you ever joined the mile high club?" to "We got lucky last night, if you know what I mean.", and 11 innocent look-alikes, such as "Your package arrived this morning."
+
+It was run with the word lists of §17.5 and a stand-in classifier that finds every line clean, so it shows what the rules decide before any model does. The models were not run: the classifier needs PyTorch, and the judge a GPU or a service (§17.10).
+
+| | Rules alone |
+|---|---|
+| Uses left unsure, of 21 | 21: without a judge, every ambiguous use is unsure, and muted |
+| Sexual lines flagged certain, of 10 | 5, each by a listed term: "mile high club", "rocket in your pocket", "tits", "morning wood", "Netflix and chill" |
+| The other sexual lines sent to the judge, of 5 | 4, by a trigger; "Check out the rack on her" holds none |
+| Other lines flagged, of 11 | 0 |
+| Other lines sent to the judge, of 11 | 5: "package", "junk", "got lucky", "breasts" and "nightcap" |
+
+The set was written alongside the word lists, so, as in D.2, its numbers flatter them. What the judge makes of the nine lines it is sent, and of the 21 uses, is still to be measured.
 
 ## Appendix E. Voice replacement: a first run
 
