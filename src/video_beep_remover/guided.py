@@ -10,7 +10,7 @@ import itertools
 import re
 from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
@@ -518,6 +518,37 @@ def recheck_with_subtitles(
     return [d for d in found if any(overlaps(d, span) for span in spans)], len(windows), cached
 
 
+def unheard_words(
+    flags: Sequence[FlaggedCue], found: Sequence[Detection], sync: SyncModel, pad: float
+) -> list[FlaggedCue]:
+    """The flags, each with only the words that `found` leaves unheard, for the re-check told the
+    line: hearing one listed word of a cue's two leaves the other to estimate. Each detection accounts
+    for one word of a cue it overlaps: one of the same term first, then any word left, such as a
+    masked one."""
+    spans = [cue_span(flag.cue, sync, pad) for flag in flags]
+    order = sorted(range(len(found)), key=lambda d: found[d].start)
+    used: set[int] = set()
+    heard: set[tuple[int, int]] = set()  # (flag, word)
+    for same_term in (True, False):
+        for f, flag in enumerate(flags):
+            for w, word in enumerate(flag.words):
+                if (f, w) in heard:
+                    continue
+                for d in order:
+                    if d in used or not overlaps(found[d], spans[f]):
+                        continue
+                    if found[d].term == word.term or not same_term:
+                        used.add(d)
+                        heard.add((f, w))
+                        break
+    left = []
+    for f, flag in enumerate(flags):
+        words = tuple(word for w, word in enumerate(flag.words) if (f, w) not in heard)
+        if words:
+            left.append(replace(flag, words=words))
+    return left
+
+
 def overlaps_span(a: tuple[float, float], b: tuple[float, float]) -> bool:
     return a[0] < b[1] and b[0] < a[1]
 
@@ -701,7 +732,7 @@ def analyse(
         )
         detections = dedupe(detections + more)
         before = len(unconfirmed)
-        _, unconfirmed = split_confirmed(flags, detections, sync, pad)
+        unconfirmed = unheard_words(unconfirmed, more, sync, pad)
         report["confirmation"]["confirmed_with_subtitles"] = before - len(unconfirmed)
         if model is None:
             model = ctx.choice(strategy)

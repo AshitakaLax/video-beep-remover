@@ -11,8 +11,9 @@ from video_beep_remover.asr.base import Clip, build_prompt
 from video_beep_remover.asr.faster_whisper import resolve_anchor_model, resolve_model
 from video_beep_remover.config.schema import Category, LexiconConfig, TranscriptionConfig
 from video_beep_remover.detect.lexicon import compile_lexicon
+from video_beep_remover.detect.planner import FlaggedCue, FlaggedWord
 from video_beep_remover.errors import ConfigError
-from video_beep_remover.models import Cue
+from video_beep_remover.models import Cue, Detection, SyncModel
 from video_beep_remover.outputs import resolve_output
 from video_beep_remover.pipeline import KEEP_MARKER, STALE_AFTER_S, remove_stale_workdirs
 
@@ -169,3 +170,36 @@ def test_masked_tokens_are_spelled_out_from_the_enabled_words(token: str, word: 
         )
     )
     assert lexicon.unmask(token) == word
+
+
+def test_the_re_check_told_the_line_confirms_only_the_words_it_heard() -> None:
+    two = FlaggedCue(
+        Cue(1, 10.0, 12.0, "Fucking hell, man"),
+        frozenset({"lexicon"}),
+        (FlaggedWord(0, 7, "fuck*", "strong"), FlaggedWord(8, 12, "hell", "mild")),
+    )
+    masked = FlaggedCue(
+        Cue(2, 12.5, 14.0, "Get the f*** out"), frozenset({"masked"}), (FlaggedWord(8, 12, "f***", "masked"),)
+    )
+
+    def heard(start: float, term: str) -> Detection:
+        return Detection(start, start + 0.3, term, term, "strong", 0.9)
+
+    def words(flags: list[FlaggedCue]) -> list[tuple[int, list[str]]]:
+        return [(flag.cue.index, [word.term for word in flag.words]) for flag in flags]
+
+    sync, pad = SyncModel(), 1.0
+    assert words(guided.unheard_words([two, masked], [], sync, pad)) == [
+        (1, ["fuck*", "hell"]),
+        (2, ["f***"]),
+    ]
+    # "hell" alone: "Fucking" is still to estimate, and the cue after it is untouched by the detection
+    # its padding reaches.
+    assert words(guided.unheard_words([two, masked], [heard(11.0, "hell")], sync, pad)) == [
+        (1, ["fuck*"]),
+        (2, ["f***"]),
+    ]
+    # The masked word takes what no word of its term claims, and a cue counts each detection once.
+    found = [heard(10.2, "fuck*"), heard(11.0, "hell"), heard(13.2, "fuck*")]
+    assert words(guided.unheard_words([two, masked], found, sync, pad)) == []
+    assert words(guided.unheard_words([two, masked], found[1:], sync, pad)) == [(1, ["fuck*"])]

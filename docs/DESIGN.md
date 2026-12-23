@@ -504,7 +504,7 @@ The matcher runs over each window's words and produces detections: heard text, t
 2. **Told the line.** The wider window is transcribed once more, with the usual prompt followed by the text of every cue the window overlaps. A masked word is spelled out where the word list tells which word it hides, so "f\*\*\*" becomes "fuck". Told the line, Whisper heard a word quietened by 16 dB in 19 of 24 trials, against 1 with the usual prompt (Appendix C). Told only the flagged line, it often left that line out, as if it had been said already; hence every cue in the window. But told the line, Whisper also wrote the listed word in 6 of 24 trials where a milder one was said. So this step has limits:
    - it runs only where the word would be muted anyway: not with `skip`;
    - it runs after the escalation check below, which it could otherwise sway;
-   - a detection counts only within a flagged cue;
+   - a detection counts only within a flagged cue, and only for one of its words: if one of a cue's two listed words is heard, the other is still estimated. `confirmation.confirmed_with_subtitles` counts the cues whose listed words were all heard;
    - the words heard this way are not kept as heard. Context analysis trusts heard words over subtitles (§17.9), and these were heard with the subtitles' help.
 
    It is cached apart from other windows (§8.3).
