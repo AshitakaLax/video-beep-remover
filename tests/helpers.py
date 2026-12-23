@@ -126,6 +126,7 @@ class FakeTranscriber:
     def __init__(self, words: Sequence[Word]) -> None:
         self.words = list(words)
         self.calls: list[dict[str, object]] = []
+        self.told: dict[str, list[Word]] = {}  # the words heard instead when the prompt contains a key
 
     def transcribe(
         self,
@@ -144,7 +145,8 @@ class FakeTranscriber:
             self.calls.append(
                 {"start": clip.start, "seconds": seconds, "language": language, "prompt": prompt, "vad": vad}
             )
-            results.append([w for w in self.words if clip.start - 1e-6 <= w.start and w.end <= end + 1e-6])
+            heard = next((said for key, said in self.told.items() if prompt and key in prompt), self.words)
+            results.append([w for w in heard if clip.start - 1e-6 <= w.start and w.end <= end + 1e-6])
             done += seconds
             if on_progress:
                 on_progress(done)

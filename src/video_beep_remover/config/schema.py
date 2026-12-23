@@ -126,7 +126,8 @@ _AMBIGUOUS = [
     "sleeping together", "hook up", "hooked up", "hooking up", "go down on", "went down on",
     "going down on", "get it on", "getting it on", "take off your clothes", "take your clothes off",
     "sex", "dick|dicks", "cock|cocks", "pussy|pussies", "balls", "pecker|peckers", "knockers",
-    "nipple|nipples", "erection|erections", "family jewels",
+    "nipple|nipples", "erection|erections", "family jewels", "prick|pricks", "jesus", "christ",
+    "my|oh|good [god]",
 ]  # fmt: skip
 _TRIGGERS = [
     "bed", "naked", "nude", "undress*", "sexy", "seduc*", "virgin*", "lover*", "aroused", "horny",
@@ -198,11 +199,17 @@ _SUBSTITUTES = {
     "smartass*": ["smarty-pants"],
     "pissed": ["ticked"],
     "goddamn*": ["gosh darn"],
+    "goddam": ["gosh darn"],
+    "goddammit|goddamit": ["gosh darn it"],
     "god damn*": ["gosh darn"],
     "god dammit": ["gosh darn it"],
     "jesus christ": ["jeez"],
     "oh my [god]": ["gosh"],
     "for christ's sake": ["for crying out loud"],
+    "jesus": ["jeez"],
+    "christ": ["cripes"],
+    "my|oh|good [god]": ["gosh"],
+    "for god's|gods sake": ["for goodness' sake"],
 }
 
 

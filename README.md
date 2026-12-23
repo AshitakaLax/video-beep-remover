@@ -102,7 +102,7 @@ Either way, the new file is written and verified before the original is touched,
 1. **Subtitles.** vbr looks for text subtitles inside the file, then next to it (`Movie.en.srt`, `Movie.en.sdh.srt`, or a `Subs/` folder), and only then on OpenSubtitles.com (see below). Forced, wrong-language and machine-translated tracks are skipped, and SDH tracks are preferred because they are closer to verbatim.
 2. **Sync check.** It transcribes a few seconds around six lines with a small model. The subtitles are used only if those lines are heard where the subtitles place them and nearly word for word. Subtitles not made for this exact file are searched within ±20 s, and a known frame-rate difference (e.g. a 25 fps release) is corrected up front. If the check fails on timing and ffsubsync is installed, the subtitles are re-timed with it and checked again.
 3. **Windows.** Only the audio around lines that contain a listed word, a masked word such as `f***`, or a hint word such as "freaking" is transcribed. `hybrid`, the default, also transcribes any speech that no subtitle covers, such as songs and background voices. `targeted` skips that step.
-4. **Confirmation.** A listed word the subtitles show but the audio doesn't confirm is looked for again in a wider window. If it still isn't heard, its time is estimated from its position in the line (`on_unconfirmed` also offers `cue` and `skip`).
+4. **Confirmation.** A listed word the subtitles show but the audio doesn't confirm is looked for again in a wider window, then once more with the subtitle line in Whisper's prompt. Told the line, Whisper hears a word it missed far more often. If it still isn't heard, it is muted where it falls among the words heard around it, and where it falls in the line's text, when the two agree. When they don't, the line's text is off, as in a subtitle holding two lines, and the heard words decide. `on_unconfirmed` also offers `cue` and `skip`; with `skip`, the line is never put in the prompt, since Whisper sometimes writes a listed word it was told about where a milder one was said.
 
 vbr transcribes the whole soundtrack instead when:
 
@@ -213,7 +213,9 @@ $ vbr config check    # validates it and compiles the word list
 $ vbr config show     # prints the effective configuration (secrets redacted)
 ```
 
-The word list supports whole words, `*` wildcards, phrases, alternatives for one word (`rocket in my|your pocket`), `[bracketed]` targets inside a phrase (for example `oh my [god]`), regular expressions and an allowlist. Words masked as `f***` are detected too. A config file that defines its own categories replaces the built-in list. To add to it instead, list word files in `lexicon.files`, one term per line: a file named after a category (`sexual.txt`) adds to that category, and any other file is a category of its own.
+The word list supports whole words, `*` wildcards, phrases, alternatives for one word (`rocket in my|your pocket`), `[bracketed]` targets inside a phrase (for example `oh my [god]`), regular expressions and an allowlist. Words masked as `f***` are detected too, and so are listed words with a contraction (`hell` matches "hell's").
+
+The built-in list has six categories: `strong`, `mild`, `religious`, `exclamations`, `slurs` (empty, for your own) and `sexual`. `exclamations` holds God's and Jesus's names said on their own ("Jesus!", "My God") and is off by default, like `sexual`: turned on, it mutes them in prayers too, unless [context analysis](#context-analysis-preview) keeps the uses it judges harmless. `--categories strong,mild,religious,exclamations` turns it on for one run. A config file that defines its own categories replaces the built-in list. To add to it instead, list word files in `lexicon.files`, one term per line: a file named after a category (`sexual.txt`) adds to that category, and any other file is a category of its own.
 
 ## Develop
 
@@ -239,6 +241,8 @@ $ python scripts/evaluate.py /tmp/vbr-eval --set censor.pad_after_ms=200 --cache
 ```
 
 Synthetic speech is far cleaner than a film's soundtrack, so this set catches regressions and systematic effects but can't tune the defaults for real films. On it, every strategy mutes every word it detects, with no false positives; `hybrid` fully mutes 94 % of the listed words, and what it misses are words the subtitles softened into ordinary words. It also showed that Whisper places word ends up to 230 ms early, which is why `censor.pad_after_ms` is 200. Details are in [Appendix C of the design](https://github.com/AshitakaLax/video-beep-remover/blob/main/docs/DESIGN.md#appendix-c-evaluation-on-the-synthetic-set).
+
+`scripts/evaluate_unconfirmed.py` looks at the listed words the subtitles show and Whisper misses: how often the re-check told the line hears them, and how much of each the estimate mutes (Appendix C).
 
 `scripts/evaluate_context.py` scores [context analysis](#context-analysis-preview) on labelled lines, such as the 71 in `scripts/data/context_lines.jsonl`, or the sexual slang and its innocent look-alikes in `scripts/data/context_slang.jsonl` (the script's docstring has the format). It reports how many harmless uses are recognized, whether a profane use is ever called harmless, and how many sexual lines are flagged. `--no-judge` runs the rules and the classifier alone.
 

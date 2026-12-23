@@ -43,8 +43,9 @@ masked_patterns = ["[*#]"]
 [lexicon.categories.strong]
 enabled = true
 terms = [
-  "*fuck*", "*shit*", "cunt*", "*cocksucker*", "bitch*", "son of a bitch", "sonofabitch",
-  "*asshole*", "bastard*", "dickhead*", "twat*", "wank*",
+  "*fuck*", "*shit*", "cunt*", "*cocksucker*", "bitch*", "son of a bitch", "sonofabitch", "sonuvabitch",
+  "*asshole*", "*arsehole*", "bastard*", "dickhead*", "twat*", "wank*", "bollocks", "slut|sluts|slutty",
+  "whore|whores", "prick|pricks",     # "prick your finger" too, so also in context.ambiguous
 ]
 
 [lexicon.categories.mild]
@@ -52,11 +53,22 @@ enabled = true
 terms = [
   "damn", "damned", "dammit", "damnit", "damn it", "hell", "crap", "crappy",
   "ass", "asses", "dumbass*", "jackass*", "smartass*", "badass*", "piss", "pissed", "pissing",
+  "arse|arses", "bugger|buggers|buggered", "douche|douches|douchebag|douchebags",
 ]
 
 [lexicon.categories.religious]
 enabled = true
-terms = ["goddamn*", "god damn*", "god dammit", "jesus christ", "oh my [god]", "for christ's sake"]
+terms = [
+  "goddamn*", "goddam", "goddammit|goddamit", "god damn*", "god dammit", "jesus christ", "oh my [god]",
+  "for christ's sake",
+]
+
+# God's and Jesus's names said on their own, as exclamations: "Jesus!", "Christ, not again", "My God".
+# Off by default: on, it mutes them in prayers and hymns too, unless context analysis (below) keeps the
+# uses it judges harmless. So all but the last are also in context.ambiguous.
+[lexicon.categories.exclamations]
+enabled = false
+terms = ["jesus", "christ", "my|oh|good [god]", "for god's|gods sake"]
 
 [lexicon.categories.slurs]
 enabled = true
@@ -212,7 +224,8 @@ ambiguous = [                       # listed terms, as written above, with innoc
   "sleeping together", "hook up", "hooked up", "hooking up", "go down on", "went down on",
   "going down on", "get it on", "getting it on", "take off your clothes", "take your clothes off",
   "sex", "dick|dicks", "cock|cocks", "pussy|pussies", "balls", "pecker|peckers", "knockers",
-  "nipple|nipples", "erection|erections", "family jewels",
+  "nipple|nipples", "erection|erections", "family jewels", "prick|pricks", "jesus", "christ",
+  "my|oh|good [god]",
 ]
 triggers = [                        # words that make the judge check a line for innuendo; never muted
   "bed", "naked", "nude", "undress*", "sexy", "seduc*", "virgin*", "lover*", "aroused", "horny",
@@ -286,11 +299,17 @@ voice_margin = 0.15                 # how much less like the speaker the new wor
 "smartass*" = ["smarty-pants"]
 "pissed" = ["ticked"]
 "goddamn*" = ["gosh darn"]
+"goddam" = ["gosh darn"]
+"goddammit|goddamit" = ["gosh darn it"]
 "god damn*" = ["gosh darn"]
 "god dammit" = ["gosh darn it"]
 "jesus christ" = ["jeez"]
 "oh my [god]" = ["gosh"]
 "for christ's sake" = ["for crying out loud"]
+"jesus" = ["jeez"]
+"christ" = ["cripes"]
+"my|oh|good [god]" = ["gosh"]
+"for god's|gods sake" = ["for goodness' sake"]
 
 [models]
 keep_loaded = false                 # false: one large model in memory at a time (speech recognition, context

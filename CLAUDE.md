@@ -54,13 +54,14 @@ src/video_beep_remover/
   media/        FFmpeg runner, probe, audio decoding, the renderer and its verification (render.py)
   subtitles/    finding, parsing, syncing, censoring and saving subtitles; OpenSubtitles
   asr/          transcribers (faster-whisper, WhisperX), speech detection, the transcript cache
-  detect/       word list, matching, window planning, confirmation, muted spans
+  detect/       word list, matching, window planning, confirmation, estimates (placement.py), muted spans
   context/      context analysis (§17): lines, rules, classifier, judge, verdicts
   voice/        voice replacement (§16): the sentence, separation, the voice model, the check
   report/       JSON report, EDL, review subtitles; reading a report back
   models.py     dataclasses shared by the stages: Word, Detection, Cue, CensorInterval…
 tests/unit/          no FFmpeg; tests/integration/: real FFmpeg (marker `ffmpeg`); tests/helpers.py
-scripts/             evaluate.py, evaluate_context.py, make_synthetic_set.py; data/ has labelled lines
+scripts/             evaluate.py, evaluate_unconfirmed.py, evaluate_context.py, make_synthetic_set.py;
+                     data/ has labelled lines
 docs/DESIGN.md       §3 CLI, §4 config, §5 architecture, §6 stages, §13 plan, §15 decisions, appendices
 ```
 

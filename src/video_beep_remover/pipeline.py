@@ -332,8 +332,10 @@ class Pipeline:
             return None
         return OnlineSubtitles(self.config, info, client=self.opensubtitles(), cache=self.subtitle_cache)
 
-    def transcripts(self, role: str) -> TranscriptStore | None:
-        """The cached transcripts of the file being analysed, for the model and settings of `role`."""
+    def transcripts(self, role: str, variant: str | None = None) -> TranscriptStore | None:
+        """The cached transcripts of the file being analysed, for the model and settings of `role`.
+        A `variant` names a prompt other than the usual one, such as the re-check's with the subtitles'
+        text (guided.recheck_with_subtitles)."""
         scope = self._scope
         if scope is None:
             return None
@@ -352,6 +354,7 @@ class Pipeline:
             vad_filter=settings.vad_filter,
             # Only when aligning, so that turning alignment on left the other keys as they were.
             **({"align_model": settings.align_model} if choice.align else {}),
+            **({"variant": variant} if variant else {}),
         )
         if key not in scope.stores:
             scope.stores[key] = self.transcript_cache.store(
@@ -465,7 +468,7 @@ class Pipeline:
             self.ui.info(f"using the full strategy instead of {requested!r}: {fallback.reason}")
             return self._full(track, lap, fallback.reason, fallback.report)
         windows = found.report.get("windows", {})
-        total = windows.get("count", 0) + windows.get("expanded", 0)
+        total = windows.get("count", 0) + windows.get("expanded", 0) + windows.get("prompted", 0)
         cached, partly = windows.get("cached", 0), windows.get("partly_cached", 0)
         from_cache: Literal["all", "some", "none"] | None = None
         if total:

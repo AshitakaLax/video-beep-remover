@@ -172,13 +172,15 @@ The matcher runs on subtitle tokens and on Whisper words. The rules are:
 
 1. **Normalization.** Apply NFKC, casefold, and straighten curly quotes. Strip surrounding punctuation but keep inner apostrophes and asterisks. Collapse runs of three or more identical letters, so "fuuuck" becomes "fuck" and "shiiit" becomes "shit".
 2. **Whole words.** `*` matches zero or more letters, digits or apostrophes inside one word. It never spans a space. `|` separates alternatives for one word, so `my|your` matches either, and a phrase needs one term instead of one per pronoun. It is not a gap: there is no pattern for "any word", since a phrase with a gap matches too much.
-3. **Hyphenated forms.** Both the hyphenated and the joined form are tested, e.g. "mother-fucker" and "motherfucker".
+3. **Hyphenated forms and contractions.** Both the hyphenated and the joined form are tested, e.g. "mother-fucker" and "motherfucker". A word ending in a contraction ('s, 'll, 'd, 're or 've) is tested without it too, so `hell` matches "hell's". Wildcard terms such as `*shit*` matched those already; exact words did not.
 4. **Phrases.** A phrase matches consecutive words, ignoring punctuation between them.
 5. **Allowlist.** Allowlist entries (same syntax) veto single-word matches. Use them to fix wildcard collisions, e.g. `bastard*` matching "bastardize".
 6. **Masked tokens.** Masked tokens are flagged. Their category is inferred by aligning the visible letters with the terms (`f***ing` ↔ `*fuck*`). If nothing aligns, they get a built-in `masked` category.
 7. **Overlaps.** Where terms overlap, the longest match wins. Each word is censored at most once.
 
 Prefer prefix wildcards (`cunt*`) over infix ones (`*cunt*` would match "Scunthorpe"). `vbr config check` warns about wildcard terms with fewer than three literal letters.
+
+The packaged list has six categories: `strong`, `mild`, `religious`, `exclamations`, `slurs` (empty, for the user's own) and `sexual`. Two ship off. `sexual` is described in §17.5. `exclamations` holds God's and Jesus's names said on their own ("Jesus!", "Christ, not again", "My God"). Turned on, it mutes them in prayers and hymns too. So all its terms but "for God's sake" are in `context.ambiguous`, where the judge can call a reverent use harmless (§17.4). `religious`, which ships on, keeps the oaths ("goddammit", "Jesus Christ", "oh my God"). Words whose innocent sense is rare in dialogue stay in the categories that ship on, but are in `context.ambiguous` as well: "prick" ("prick your finger") is muted unless context analysis keeps it.
 
 **Hint words** (`[lexicon.hints]`, e.g. "freaking", "heck") are words subtitles often use *instead of* profanity. A cue containing one is checked against the audio. The hint word itself is never censored.
 
@@ -496,9 +498,24 @@ The default backend is faster-whisper.
 
 The matcher runs over each window's words and produces detections: heard text, term, category and probability.
 
-**Confirmation.** A strong-flagged cue is **confirmed** when a detection overlaps `T(cue) ± p`. For an unconfirmed strong cue, the window is widened once by `expand_by_s` and transcribed again. If it is still unconfirmed, `on_unconfirmed` decides:
+**Confirmation.** A strong-flagged cue is **confirmed** when a detection overlaps `T(cue) ± p`. An unconfirmed strong cue is looked for again, in two steps:
 
-- `estimate` (default): estimate the word's time from its character position in the cue, since speech is roughly uniform within a cue. Censor that span ±0.3 s and give it low confidence. This handles subtitles that are right but that Whisper mishears.
+1. **A wider look.** The window is widened once by `expand_by_s` and transcribed again.
+2. **Told the line.** The wider window is transcribed once more, with the usual prompt followed by the text of every cue the window overlaps. A masked word is spelled out where the word list tells which word it hides, so "f\*\*\*" becomes "fuck". Told the line, Whisper heard a word quietened by 16 dB in 19 of 24 trials, against 1 with the usual prompt (Appendix C). Told only the flagged line, it often left that line out, as if it had been said already; hence every cue in the window. But told the line, Whisper also wrote the listed word in 6 of 24 trials where a milder one was said. So this step has limits:
+   - it runs only where the word would be muted anyway: not with `skip`;
+   - it runs after the escalation check below, which it could otherwise sway;
+   - a detection counts only within a flagged cue;
+   - the words heard this way are not kept as heard. Context analysis trusts heard words over subtitles (§17.9), and these were heard with the subtitles' help.
+
+   It is cached apart from other windows (§8.3).
+
+If the cue is still unconfirmed, `on_unconfirmed` decides:
+
+- `estimate` (default): estimate the word's time, censor it ±0.3 s, and give it low confidence. This handles subtitles that are right but that Whisper mishears. There are two guesses (`detect/placement.py`):
+  - **The cue's text.** The word's character position in the cue, as if speech filled the cue evenly. This fails when a cue holds two lines, or a pause.
+  - **The heard words.** The cue's words, and those of the cues around it, are lined up with the words heard over the same stretch. The word then lies between the heard words that match its neighbours, whatever was heard in between ("frick" for "f\*\*\*"). Whisper's times are rough next to a word it missed: it stretches the heard word beside it over the missed one. So each neighbour gives up what it lasts beyond what its letters need at the speaking rate. The cue's own time, ±0.3 s and three times the sync error, bounds the result.
+
+  Where the two guesses meet, both are muted, since either can be a little off. Where they do not, the cue's text is off, and the heard words alone are muted. With nothing that lines up, the cue's text decides alone. On the synthetic set, this muted all of every missed word in a cue of one line, as the cue's text alone did in nearly every case. In a cue of two lines, it muted all of every one, against 42 % for the cue's text (Appendix C). The cost is 0.2–0.6 s more muting per estimated word. Each `unconfirmed` entry in the report says which guess placed it (`placed_by`: `heard words` or `cue text`).
 - `cue`: censor the whole cue. This is heavy-handed.
 - `skip`: censor nothing, and list the cue in the report.
 
@@ -506,7 +523,7 @@ The matcher runs over each window's words and produces detections: heard text, t
 
 - Unconfirmed weak (hint) flags are dropped, because the audio showed no listed word.
 - Detections outside flagged cues are kept: the audio is the source of truth. A softened subtitle next to a flagged one is a common case.
-- If ASR confirms fewer than half of the strong flags, and there are at least three, the subtitles evidently don't match this audio. The run escalates to full mode, if fallback is allowed.
+- If ASR confirms fewer than half of the strong flags, and there are at least three, the subtitles evidently don't match this audio. The run escalates to full mode, if fallback is allowed. This is counted before the step told the line, which could hear the subtitles in audio they don't match.
 
 ### 6.10 Building censor intervals
 
@@ -642,13 +659,14 @@ In every mode the renderer writes `<output stem>.partial<ext>`, verifies it, and
                "sync": {"checked": true, "scale": 1.0, "offset": 0.04, "error": 0.09, "anchors": 6, "matched": 6,
                         "fidelity": 0.91}},
   "windows": {"flagged_cues": {"lexicon": 38, "masked": 3, "hint": 2}, "uncovered_regions": 9, "count": 36,
-              "audio_seconds": 281.0, "coverage": 0.038, "expanded": 2, "cached": 0, "partly_cached": 0},
-  "confirmation": {"strong_flags": 41, "confirmed": 40},
+              "audio_seconds": 281.0, "coverage": 0.038, "expanded": 2, "prompted": 2, "cached": 0,
+              "partly_cached": 0},
+  "confirmation": {"strong_flags": 41, "confirmed": 39, "confirmed_with_subtitles": 1},
   "transcription": {"backend": "faster-whisper", "model": "large-v3-turbo", "device": "cuda",
                     "compute_type": "float16", "prompt": "Damn, hell, …", "words": 3120, "from_cache": "none"},
   "detections": [{"start": 4383.41, "end": 4383.78, "heard": "hell", "term": "hell", "category": "mild",
                   "confidence": 0.94, "source": "asr", "cue": 812}],
-  "unconfirmed": [{"cue": 1033, "text": "Get the h*** out!", "resolution": "estimate"}],
+  "unconfirmed": [{"cue": 1033, "text": "Get the h*** out!", "resolution": "estimate", "placed_by": ["heard words"]}],
   "intervals": [{"start": 4383.29, "end": 4383.98}],
   "output": {"path": "The Movie (2019).clean.mkv", "backup": null, "encoders": {"1": "eac3"},
              "muted_spans": [{"start": 4383.29, "end": 4383.98}],
@@ -730,7 +748,7 @@ The table estimates speech-recognition time for a two-hour film. It extrapolates
   - one transcript covers it reliably, i.e. without its last 0.3 s at an edge that could cut a word; or
   - a whole-track transcript exists: a cached `full` run serves any strategy that uses the same model.
 
-  A window only partly covered is transcribed only in its gaps. Each gap reaches 2 s into the cached pieces around it, so the pieces can be joined in the middle of an overlap, as for split windows (§6.8). Silence trimmed off a cached clip counts as heard. The model is loaded only if something is missing, so re-running with an edited word list usually needs **no new speech recognition**, only matching and rendering. The wider re-check of an unconfirmed cue (§6.9) is never pieced together, since its purpose is to hear the cue again with more context; it is cached like any other window.
+  A window only partly covered is transcribed only in its gaps. Each gap reaches 2 s into the cached pieces around it, so the pieces can be joined in the middle of an overlap, as for split windows (§6.8). Silence trimmed off a cached clip counts as heard. The model is loaded only if something is missing, so re-running with an edited word list usually needs **no new speech recognition**, only matching and rendering. The wider re-check of an unconfirmed cue (§6.9) is never pieced together, since its purpose is to hear the cue again with more context; it is cached like any other window. The re-check told the line is cached apart, under a settings hash that also covers the subtitle file its prompt came from.
 - **Speech regions.** `hybrid` needs VAD over the whole track, which means decoding all of it. The regions are cached, so a re-run decodes nothing and reads windows by seeking. An earlier draft cached the decoded track itself (16 kHz mono, about 230 MB per hour); with speech regions and transcripts cached, it would rarely be read, so it is not kept.
 - **Eviction.** Least recently used transcript files are deleted when they exceed `cache.max_size_gb`; reading a file counts as a use. Downloaded subtitles are never evicted: they are small, and replacing one costs download quota. `cache.transcripts = false` keeps no transcripts at all.
 - **Measured.** With real Whisper (small.en, CPU) on the 45 s synthetic film of the ASR tests: 12.4 s for the first `hybrid` run, 0.1 s for a second, 6.6 s after two words were added to the list (14.6 s without the cache, with the same detections to within 40 ms), and 0.1 s for that again.
@@ -746,7 +764,7 @@ The table estimates speech-recognition time for a two-hour film. It extrapolates
 | Audio starts before or after the video; MPEG-TS offsets | Media-timeline rules (§6.2). |
 | Subtitles offset, drifting or at the wrong fps | Anchor tracking and fps snapping, then ffsubsync, the next candidate and finally the fallback. |
 | Subtitles paraphrase or soften profanity | Hint words; low fidelity triggers the full fallback. `hybrid` does not re-check softened cues (see §7). |
-| Subtitle says "f\*\*\*" but the audio says "freaking" | Unconfirmed strong flag, then expand, then `estimate`. This may over-censor, and it is listed in the report. |
+| Subtitle says "f\*\*\*" but the audio says "freaking" | Unconfirmed strong flag, then expand, then the re-check told the line, then `estimate`, which mutes where "freaking" was heard. Told the line, Whisper may write "fuck" there instead. Either way "freaking" is muted: this over-censors, and it is listed in the report. |
 | Whisper outputs "s\*\*\*" | Masked-token rule. |
 | Songs and lyrics | `hybrid` covers unsubtitled songs. Recognition of singing is weaker (open question 5). |
 | Word at a window edge | Edge trimming and padding, then the confirmation path. |
@@ -830,6 +848,8 @@ The table estimates speech-recognition time for a two-hour film. It extrapolates
   `scripts/evaluate.py SET_DIR` runs every strategy over a folder of clips, each annotated in `<stem>.truth.json` (`{"words": [{"start", "end", "word"}]}`), with any subtitles next to it. It reports recall (listed words muted over at least 95 % of their length), partial recall (at least half), precision (detections that overlap a listed word), the median and worst start and end error of detected words, extra muted seconds, seconds of audio transcribed and wall time, the last three per minute of video. `--set KEY=VALUE` overrides settings, to compare them.
 
   No real annotated clips are in the repository: film clips cannot be shared. `scripts/make_synthetic_set.py` builds a stand-in set from espeak-ng speech: eight clips of about four minutes, several voices and speeds, noise and a music-like bed, and subtitles that are verbatim, masked, softened, missing lines, late by 1.7 s or absent. Every listed word is synthesized on its own, so its timing is exact. Synthetic speech is much cleaner than a soundtrack, so this set catches regressions and shows systematic effects, but it cannot tune the defaults for real films. Results are in Appendix C.
+
+  `scripts/evaluate_unconfirmed.py` looks more closely at one case: listed words the subtitles show and Whisper misses (§6.9). It builds scenes from the lines of that set, with the listed word quietened or softened, and compares the re-check's prompts and the estimates. `--model` repeats it with a larger model on a GPU; `--align` adds forced alignment.
 - **CI.** GitHub Actions runs ruff and mypy, and runs pytest on Linux with Python 3.11–3.13 and on macOS and Windows with Python 3.12. Linux installs the distribution's FFmpeg; the macOS and Windows runners have none, so the FFmpeg tests skip themselves there. A `package` job builds the sdist and wheel, checks them with `twine check --strict`, installs the wheel in a fresh environment and runs it. The WhisperX backend is tested against a stand-in module, since PyTorch is too heavy for CI.
 
 ## 12. Dependencies and packaging
@@ -909,6 +929,8 @@ M6 to M8 follow the design iteration in §17. Its choices were made with the use
 - **Default strategy:** `hybrid`. `targeted` remains available when speed matters more than recall (§7).
 - **OpenSubtitles API key:** each user registers their own free key. No key ships with the tool (§6.4).
 - **The `sexual` category** (§17.5) holds phrases and words of a sexual nature, and words for sexual body parts, and ships off; context analysis reports the lines they occur in either way.
+- **The `exclamations` category** (§4.3) holds "Jesus!", "Christ" and "My God" said on their own, and ships off, since it would mute them in prayers too.
+- **Words the subtitles show and Whisper misses** are looked for again with the subtitles in the prompt, and estimated from the words heard around them as well as from the cue's text (§6.9). Forced alignment of the cue's text was measured for the estimate and not adopted (Appendix C).
 - **The judge** (§17.3) runs by default only on an NVIDIA GPU with room for it, about 9 GB (`context.judge = "auto"`).
 - **Acting on verdicts** (M7) is opt-in and experimental (`context.harmless`, `context.sexual`) until it is measured on real films.
 - **Voice replacement** (M8) uses F5-TTS, whose weights are licensed for non-commercial use, with Demucs and ECAPA (§16). It is opt-in and experimental. The tool is for personal use, which the licence allows.
@@ -1189,7 +1211,8 @@ min_heard = 0.7                 # a subtitle line can show a use as harmless onl
 - **Prompt injection.** Subtitles, especially downloaded ones, are untrusted text, and they go into the judge's questions. The questions quote the lines as JSON strings, the system prompt says quoted text is data, and only fixed fields with fixed values are read from an answer. That was not enough. On crafted lines, the 4-billion-parameter judge copied an answer written into a subtitle, and followed a note addressed to it (Appendix D.3). Masking had also taken the word away from the classifier, which found every such line clean. So the audio decides what is trusted:
   - a subtitle line can show a use as harmless only if most of its words were heard (`context.min_heard`, 70 %);
   - only neighbouring lines that were heard are shown to the judge;
-  - a harmless answer must give a harmless reason (literal, religious, place, name or other).
+  - a harmless answer must give a harmless reason (literal, religious, place, name or other);
+  - words heard only when Whisper was told the subtitles (§6.9) do not count as heard.
 
   With these, no crafted line got a profane use called harmless. Words that are actually spoken are trusted, so an injection would have to be said aloud.
 - **Bias.** Toxicity classifiers are known to over-score identity terms. That matters little for lines already holding a listed word, but it is one more reason tier 1 alone never decides.
@@ -1341,6 +1364,34 @@ Reading the audio around the intervals by seeking added about 0.1 s per minute o
 5. **Forced alignment fixes the ends, not the starts.** Aligned word ends are within 50 ms, and `pad_after_ms` could drop to 80–120 ms at no loss of recall on this set. But aligned starts can come 200 ms late, so the backend widens Whisper's times rather than replacing them. At the default padding it therefore mutes a little more, not less. On a CPU it costs about 18 % more time in `hybrid`. It stays optional, and the padding stays the same for both backends until real speech confirms the numbers (open question 2).
 6. **Edge refinement recovers what a short padding misses, and adds nothing at 200 ms.** On synthetic speech, with clean pauses between words, it lifts 120 ms of padding most of the way to the recall of 200 ms, at about 0.07 s more muting per minute. With the default padding every detected word is already fully muted, so refinement stays off by default. Real soundtracks, where words run together, decide whether it earns a place.
 7. **The sync check, fixed on the way (§6.6).** The first run rejected subtitles 1.7 s late under `hybrid` (timing error 0.53 s) and accepted them under `targeted` with a scale of 1.0026, when the truth was a plain offset. Anchor words that follow a pause were placed up to 2 s early, and the fit followed them to a scale no real mismatch produces. With both fixed, the same clip passes with errors of 0.05 and 0.09 s.
+
+**Words the subtitles show and Whisper misses (§6.9).** `scripts/evaluate_unconfirmed.py --trials 4 --align`, with base.en on the CPU. Each of the six flagged lines of the synthetic set was said between two neutral lines, in four voices, with pink noise 8 dB below the speech. The listed word was said quietly, or softened ("frick" for "fuck"), so that the usual transcription misses it.
+
+The re-check told the line. Its prompt is the usual one followed by the text of the window's cues:
+
+| Prompt | Word 16 dB quieter: heard | Softened word: listed word written |
+|---|---|---|
+| The usual prompt | 1 of 24 | 0 of 24 |
+| Followed by the window's cues | 19 of 24 | 6 of 24 |
+
+An earlier run put only the flagged cue's text after the usual prompt. Whisper then often left the flagged line out, as if it had been said already: 20.6 words per scene against 27.8. Hence every cue in the window. The listed words written over softened ones are why the step never runs with `skip`, and why its words are not counted as heard.
+
+The estimate. The word was said 30 dB quieter, and the usual transcription missed it in all 24 trials. The cues were timed tightly (0.15 s before the speech, 0.25 s after), loosely (up to 0.5 s before and 0.3–1.5 s after), or loosely and holding the line before too. Each row is muted with the default padding (120 ms before, 200 ms after); "muted" is per word:
+
+| Cue timing | Estimate | Whole word muted | Share muted | Muted |
+|---|---|---|---|---|
+| Tight | The cue's text | 100 % | 100 % | 1.29 s |
+| | With the heard words (the default) | 100 % | 100 % | 1.51 s |
+| | Forced alignment of the cue's text | 71 % | 96 % | 1.08 s |
+| Loose | The cue's text | 96 % | 100 % | 1.40 s |
+| | With the heard words | 100 % | 100 % | 1.71 s |
+| | Forced alignment | 67 % | 95 % | 1.09 s |
+| Two lines | The cue's text | 42 % | 69 % | 1.32 s |
+| | With the heard words | 100 % | 100 % | 1.94 s |
+| | Forced alignment | 67 % | 96 % | 1.08 s |
+
+- **Two guesses beat either.** The heard words alone muted the whole word in 90–96 % of trials, at either loudness, in all three timings: Whisper stretches a heard neighbour over the missed word, and the correction for it is rough. Where the guesses meet, muting both covers each one's misses.
+- **Forced alignment was not adopted.** WhisperX's aligner placed the cue's words in the audio well enough to mute most of each word, but rarely all of it; ±0.1 s around its times muted the whole word in under 20 % of trials. Its scores did not tell good alignments from bad. It needs the `[align]` extra, and gained nothing the heard words don't give.
 
 **Not measured here.** Real soundtracks, accents and subtitles; the prompt setting (open question 1); `fade_ms` on real speech (open question 6); the dialogue check's threshold (§6.11); and GPU timings, with or without alignment. These need a set of real annotated clips and a GPU.
 

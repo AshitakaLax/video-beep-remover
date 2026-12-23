@@ -139,8 +139,22 @@ class Lexicon:
         Returns MASKED_CATEGORY when no visible letters identify it, and None when it matches
         only a disabled category (so a word the user chose not to censor stays audible).
         """
-        if not any(ch.isalpha() for ch in normalized):
+        hidden = self._hidden(normalized)
+        if hidden is None:
             return MASKED_CATEGORY
+        category, enabled, _ = hidden
+        return category if enabled else None
+
+    def unmask(self, normalized: str) -> str | None:
+        """The enabled listed word a masked token stands for ("f***ing" -> "fucking"), if its visible
+        letters identify one."""
+        hidden = self._hidden(normalized)
+        return hidden[2] if hidden is not None and hidden[1] else None
+
+    def _hidden(self, normalized: str) -> tuple[str, bool, str] | None:
+        """(category, enabled, word) of the first listed word a masked token can stand for, or None."""
+        if not any(ch.isalpha() for ch in normalized):
+            return None
         chunks = _MASK_CHUNK.findall(normalized)
 
         def build(mask: str) -> re.Pattern[str]:
@@ -154,9 +168,10 @@ class Lexicon:
         # Masks usually hide one letter per character ("d**n" is "damn"); try that before any length.
         for pattern in (build(r"[\w']{{{n}}}"), build(r"[\w']+")):
             for category, enabled, samples in self.category_samples:
-                if any(pattern.fullmatch(sample) for sample in samples):
-                    return category if enabled else None
-        return MASKED_CATEGORY
+                sample = next((sample for sample in samples if pattern.fullmatch(sample)), None)
+                if sample is not None:
+                    return category, enabled, sample
+        return None
 
 
 def read_word_file(path: Path) -> list[str]:

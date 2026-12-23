@@ -7,12 +7,14 @@ from typing import Literal
 
 from video_beep_remover.detect.lexicon import Lexicon
 from video_beep_remover.detect.matcher import detect_in_words
+from video_beep_remover.detect.placement import place
 from video_beep_remover.detect.planner import FlaggedCue, cue_span
-from video_beep_remover.models import Detection, SyncModel, Window, Word
+from video_beep_remover.models import Cue, Detection, SyncModel, Window, Word
 
 EDGE_S = 0.3  # words this close to a window edge are unreliable
 ESTIMATE_PAD_S = 0.3  # an estimated word is censored this much wider on both sides
 LOW_CONFIDENCE = 0.2  # confidence given to estimated and whole-cue detections
+PLACED_CONFIDENCE = 0.4  # ... and to an estimate placed among the words heard around it
 Resolution = Literal["estimate", "cue", "skip"]
 
 
@@ -110,14 +112,27 @@ def split_confirmed(
 
 
 def resolve_unconfirmed(
-    flag: FlaggedCue, how: Resolution, sync: SyncModel, duration: float
+    flag: FlaggedCue,
+    how: Resolution,
+    sync: SyncModel,
+    duration: float,
+    *,
+    cues: Sequence[Cue] = (),
+    heard: Sequence[Word] = (),
+    pad: float = 0.0,
 ) -> list[Detection]:
     """What to censor for a strong flag the audio did not confirm (`on_unconfirmed`).
 
-    - estimate: each flagged word's time, from its position in the cue text (speech is roughly
-      uniform within a cue), widened by ESTIMATE_PAD_S
+    - estimate: each flagged word's time, widened by ESTIMATE_PAD_S. Its position in the cue's text
+      gives one guess, as if speech filled the cue evenly. Where the words heard around the cue
+      (`heard`) line up with the subtitles (`cues`), they give another (detect/placement.py). Where
+      the two meet, both are muted: either can be off by a little. Where they do not, the cue holds
+      more than the line (two lines, or a pause), which throws the first guess off, so the second
+      alone is muted (DESIGN.md Appendix C).
     - cue: the whole cue
-    - skip: nothing"""
+    - skip: nothing
+
+    `pad` is the search padding: how far around the cue the heard words may lie."""
     if how == "skip" or not flag.words:
         return []
     start, end = cue_span(flag.cue, sync)
@@ -129,19 +144,33 @@ def resolve_unconfirmed(
         word = flag.words[0]
         return [Detection(start, end, text, word.term, word.category, LOW_CONFIDENCE, "cue", flag.cue.index)]
     per_char = (end - start) / max(1, len(text))
-    return [
-        Detection(
-            max(0.0, start + word.start * per_char - ESTIMATE_PAD_S),
-            min(duration, start + word.end * per_char + ESTIMATE_PAD_S),
-            text[word.start : word.end],
-            word.term,
-            word.category,
-            LOW_CONFIDENCE,
-            "estimate",
-            flag.cue.index,
+    detections = []
+    for word in flag.words:
+        low, high = start + word.start * per_char, start + word.end * per_char
+        confidence = LOW_CONFIDENCE
+        found = place(word, flag, cues, heard, sync, pad) if heard else None
+        if found is not None:
+            meet = found[0] < high + 2 * ESTIMATE_PAD_S and low < found[1] + 2 * ESTIMATE_PAD_S
+            low, high = (min(low, found[0]), max(high, found[1])) if meet else found
+            confidence = PLACED_CONFIDENCE
+        detections.append(
+            Detection(
+                max(0.0, low - ESTIMATE_PAD_S),
+                min(duration, high + ESTIMATE_PAD_S),
+                text[word.start : word.end],
+                word.term,
+                word.category,
+                confidence,
+                "estimate",
+                flag.cue.index,
+            )
         )
-        for word in flag.words
-    ]
+    return detections
+
+
+def placed_by(detection: Detection) -> str:
+    """How an estimate was placed, for the report."""
+    return "heard words" if detection.confidence == PLACED_CONFIDENCE else "cue text"
 
 
 def attribute(
