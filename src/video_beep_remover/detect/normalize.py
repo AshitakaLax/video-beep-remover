@@ -21,6 +21,7 @@ _QUOTES = str.maketrans(
 # Stripped from both ends of a token. Mask characters such as * and # are kept on purpose.
 EDGE_PUNCTUATION = "\"'.,!?;:()[]{}<>«»¿¡…—–-_/\\|~^♪"
 _LETTER_RUN = re.compile(r"([^\W\d_])\1{2,}")
+CLITICS = ("'s", "'ll", "'d", "'re", "'ve")  # "hell's", "damn'd": the word is still said
 
 
 def fold(text: str) -> str:
@@ -39,14 +40,16 @@ def normalize_token(raw: str) -> str:
 
 
 def token_forms(normalized: str) -> tuple[str, ...]:
-    """The token plus its joined form when it contains hyphens ("mother-fucker" -> "motherfucker")."""
+    """The token plus the forms a listed word may hide in: without a contraction ("hell's" -> "hell")
+    and joined when it contains hyphens ("mother-fucker" -> "motherfucker")."""
     if not normalized:
         return ()
-    if "-" in normalized:
-        joined = normalized.replace("-", "")
-        if joined:
-            return (normalized, joined)
-    return (normalized,)
+    forms = [normalized]
+    clitic = next((c for c in CLITICS if normalized.endswith(c) and len(normalized) > len(c)), None)
+    if clitic is not None:
+        forms.append(normalized[: -len(clitic)])
+    forms += [form.replace("-", "") for form in forms if "-" in form and form.replace("-", "")]
+    return tuple(dict.fromkeys(forms))
 
 
 _SEPARATORS = re.compile(r"--+|\.\.\.+|[—–…]")  # dashes and ellipses between words, e.g. "hell--no"

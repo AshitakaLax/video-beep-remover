@@ -5,12 +5,14 @@ are transcribed. Anything that makes the subtitles untrustworthy raises Fallback
 then transcribes the whole track (or fails, with `fallback_to_full = false`)."""
 
 import bisect
+import hashlib
 import itertools
-from collections.abc import Callable, Sequence
+import re
+from collections.abc import Callable, Mapping, Sequence
 from concurrent.futures import ThreadPoolExecutor
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from video_beep_remover.asr.base import Clip, Transcriber
 from video_beep_remover.asr.cache import Transcript, TranscriptStore
@@ -21,13 +23,17 @@ from video_beep_remover.detect.confirm import (
     attribute,
     dedupe,
     detect_in_windows,
+    overlaps,
+    placed_by,
     resolve_unconfirmed,
     split_confirmed,
 )
 from video_beep_remover.detect.lexicon import Lexicon
+from video_beep_remover.detect.normalize import normalize_token, split_words
 from video_beep_remover.detect.planner import (
     FlaggedCue,
     audio_seconds,
+    cue_span,
     flag_cues,
     flagged_windows,
     plan_windows,
@@ -50,6 +56,7 @@ from video_beep_remover.subtitles.parse import parse_subtitles
 from video_beep_remover.subtitles.sync import STANDARD_RATIOS, SyncResult, check_sync, snap
 from video_beep_remover.ui import UI, Progress
 
+_CORE = re.compile(r"[\w*#][\w*#'’-]*[\w*#]|[\w*#]")  # a word without the punctuation around it
 MIN_FLAGS_TO_ESCALATE = 3  # below this many strong flags, a poor confirmation rate proves nothing
 MIN_CLIP_S = 0.1
 OVERLAP_S = 2.0  # a stretch transcribed to fill a gap in the cache overlaps the cached pieces this much
@@ -65,6 +72,12 @@ class Fallback(Exception):
         self.report = report
 
 
+class TranscriptStores(Protocol):
+    def __call__(self, role: str, variant: str | None = None) -> TranscriptStore | None:
+        """The cached transcripts for `role`; a `variant` names a prompt other than the usual one."""
+        ...
+
+
 @dataclass
 class Context:
     """What the guided analysis needs from the pipeline."""
@@ -77,7 +90,7 @@ class Context:
     transcriber: Callable[[str], tuple[ModelChoice, Transcriber]]  # by role: "targeted", "anchor", ...
     detect_speech: SpeechDetector
     online: Callable[[MediaInfo], OnlineSource | None] = lambda info: None  # OpenSubtitles, if usable
-    transcripts: Callable[[str], TranscriptStore | None] = lambda role: None  # cached ones, by role
+    transcripts: TranscriptStores = lambda role, variant=None: None  # cached ones, by role
     model_choice: Callable[[str], ModelChoice] | None = None  # the model for a role, without loading it
 
     def choice(self, role: str) -> ModelChoice:
@@ -337,15 +350,18 @@ def transcribe_windows(
     label: str,
     *,
     stitch: bool = True,
+    prompts: Mapping[Window, str] | None = None,
+    variant: str | None = None,
 ) -> tuple[list[Detection], list[Word], tuple[int, int]]:
     """Transcribe the windows (trimmed to their speech) and find listed words in them.
 
     Cached transcripts are used first: what they reliably cover is neither read nor transcribed, only
     the gaps are, and the model is loaded only if there are gaps. Without `stitch`, a window is served
     from the cache only by one transcript heard with at least as much context (the wider re-check wants
-    the whole window heard in one go). Returns the detections, the words heard, and how many windows
-    the cache served entirely and in part."""
-    store = ctx.transcripts(role)
+    the whole window heard in one go). `prompts` gives windows a prompt of their own instead of the
+    usual one, and `variant` names them in the cache. Returns the detections, the words heard, and how
+    many windows the cache served entirely and in part."""
+    store = ctx.transcripts(role, variant)
     min_window = ctx.config.analysis.targeted.min_window_s
     pieces: list[tuple[Window, Transcript]] = []
     todo: list[tuple[Window, float, float]] = []  # (the planned window, start, end) to transcribe
@@ -373,17 +389,20 @@ def transcribe_windows(
                 trim_to_speech(Clip(start, a), ctx.detect_speech)
                 for (_, start, _), a in zip(todo, samples, strict=True)
             ]
-        clips = [t.clip for t in trimmed if t.clip.duration >= MIN_CLIP_S]
+        kept = [
+            (t.clip, w) for t, (w, _, _) in zip(trimmed, todo, strict=True) if t.clip.duration >= MIN_CLIP_S
+        ]
+        clips = [clip for clip, _ in kept]
         heard: list[list[Word]] = []
         if clips:
             _, transcriber = ctx.transcriber(role)
             with ctx.ui.progress(label, sum(c.duration for c in clips)) as update:
-                heard = transcriber.transcribe(
+                heard = _transcribe(
+                    ctx,
+                    transcriber,
                     clips,
-                    language=ctx.config.analysis.language,
-                    prompt=ctx.prompt,
-                    vad=False,
-                    on_progress=update,
+                    [prompts.get(window, ctx.prompt) if prompts else ctx.prompt for _, window in kept],
+                    update,
                 )
         results = iter(heard)
         for (window, start, end), cut in zip(todo, trimmed, strict=True):
@@ -406,6 +425,132 @@ def transcribe_windows(
         [(t.clean_start, t.clean_end) for _, t in pieces],
     )
     return detections, heard_words, (complete, partial)
+
+
+def _transcribe(
+    ctx: Context,
+    transcriber: Transcriber,
+    clips: Sequence[Clip],
+    prompts: Sequence[str | None],
+    update: Progress,
+) -> list[list[Word]]:
+    """The words heard in each clip, with its own prompt. Clips that share a prompt go to the model
+    together, so the usual case (one prompt) stays one batch."""
+    groups: dict[str | None, list[int]] = {}
+    for index, prompt in enumerate(prompts):
+        groups.setdefault(prompt, []).append(index)
+    heard: list[list[Word]] = [[] for _ in clips]
+    done = 0.0
+    for prompt, indexes in groups.items():
+        part = [clips[i] for i in indexes]
+
+        def progress(seconds: float, before: float = done) -> None:
+            update(before + seconds)
+
+        found = transcriber.transcribe(
+            part, language=ctx.config.analysis.language, prompt=prompt, vad=False, on_progress=progress
+        )
+        for index, words in zip(indexes, found, strict=True):
+            heard[index] = words
+        done += sum(clip.duration for clip in part)
+    return heard
+
+
+def subtitle_prompt(ctx: Context, cues: Sequence[Cue]) -> str | None:
+    """The usual prompt followed by what the subtitles say was said, with each masked word spelled out
+    where the word list tells which word it hides ("f***" -> "fuck")."""
+    said = []
+    for cue in cues:
+        for raw, _, _ in split_words(cue.text):
+            token = normalize_token(raw)
+            hidden = ctx.lexicon.unmask(token) if ctx.lexicon.is_masked(token) else None
+            core = _CORE.search(raw)
+            if hidden is not None and core is not None:
+                hidden = hidden.capitalize() if core.group()[0].isupper() else hidden
+                raw = raw[: core.start()] + hidden + raw[core.end() :]
+            said.append(raw)
+    return " ".join(part for part in (ctx.prompt, " ".join(said)) if part) or None
+
+
+def recheck_with_subtitles(
+    ctx: Context,
+    role: str,
+    audio: AudioSource,
+    flags: Sequence[FlaggedCue],
+    choice: SubtitleChoice,
+    pad: float,
+    duration: float,
+    plan: Callable[[Sequence[Window]], list[Window]],
+) -> tuple[list[Detection], int, tuple[int, int]]:
+    """Listen again for the words the subtitles flagged and speech recognition still did not hear,
+    telling the model what the subtitles say was said around them (DESIGN.md §6.9). Told the line,
+    Whisper hears a word it missed far more often; it also sometimes writes the line's listed word where
+    a milder one was said. So this runs only where the word would be muted anyway, and a detection
+    counts only within a flagged cue. Returns the detections, the windows, and how many of them the
+    cache served entirely and in part."""
+    sync = choice.sync.model
+    grow = ctx.config.analysis.targeted.expand_by_s
+    windows = plan(
+        [
+            Window(w.start - grow, w.end + grow, frozenset({"prompted"}), w.cues)
+            for w in flagged_windows(flags, sync, pad)
+        ]
+    )
+    prompts: dict[Window, str] = {}
+    for window in windows:
+        said = [c for c in choice.cues if overlaps_span(cue_span(c, sync), (window.start, window.end))]
+        prompt = subtitle_prompt(ctx, said)
+        if prompt:
+            prompts[window] = prompt
+    digest = hashlib.sha256(choice.text.encode("utf-8")).hexdigest()[:12]
+    found, _, cached = transcribe_windows(
+        ctx,
+        role,
+        audio,
+        windows,
+        duration,
+        "Re-checking with the subtitles",
+        stitch=False,
+        prompts=prompts,
+        variant=f"subtitles:{digest}",
+    )
+    spans = [cue_span(flag.cue, sync, pad) for flag in flags]
+    return [d for d in found if any(overlaps(d, span) for span in spans)], len(windows), cached
+
+
+def unheard_words(
+    flags: Sequence[FlaggedCue], found: Sequence[Detection], sync: SyncModel, pad: float
+) -> list[FlaggedCue]:
+    """The flags, each with only the words that `found` leaves unheard, for the re-check told the
+    line: hearing one listed word of a cue's two leaves the other to estimate. Each detection accounts
+    for one word of a cue it overlaps: one of the same term first, then any word left, such as a
+    masked one."""
+    spans = [cue_span(flag.cue, sync, pad) for flag in flags]
+    order = sorted(range(len(found)), key=lambda d: found[d].start)
+    used: set[int] = set()
+    heard: set[tuple[int, int]] = set()  # (flag, word)
+    for same_term in (True, False):
+        for f, flag in enumerate(flags):
+            for w, word in enumerate(flag.words):
+                if (f, w) in heard:
+                    continue
+                for d in order:
+                    if d in used or not overlaps(found[d], spans[f]):
+                        continue
+                    if found[d].term == word.term or not same_term:
+                        used.add(d)
+                        heard.add((f, w))
+                        break
+    left = []
+    for f, flag in enumerate(flags):
+        words = tuple(word for w, word in enumerate(flag.words) if (f, w) not in heard)
+        if words:
+            left.append(replace(flag, words=words))
+    return left
+
+
+def overlaps_span(a: tuple[float, float], b: tuple[float, float]) -> bool:
+    return a[0] < b[1] and b[0] < a[1]
 
 
 def transcribe_spans(
@@ -576,10 +721,28 @@ def analyse(
         )
 
     resolution = settings.on_unconfirmed
+    if unconfirmed and resolution != "skip":
+        more, count, (complete, partial) = recheck_with_subtitles(
+            ctx, strategy, audio, unconfirmed, choice, pad, duration, plan
+        )
+        report["windows"].update(
+            prompted=count,
+            cached=report["windows"].get("cached", 0) + complete,
+            partly_cached=report["windows"].get("partly_cached", 0) + partial,
+        )
+        detections = dedupe(detections + more)
+        before = len(unconfirmed)
+        unconfirmed = unheard_words(unconfirmed, more, sync, pad)
+        report["confirmation"]["confirmed_with_subtitles"] = before - len(unconfirmed)
+        if model is None:
+            model = ctx.choice(strategy)
+    report["unconfirmed"] = []
     for flag in unconfirmed:
-        detections += resolve_unconfirmed(flag, resolution, sync, duration)
-    report["unconfirmed"] = [
-        {"cue": f.cue.index, "text": f.cue.text, "resolution": resolution} for f in unconfirmed
-    ]
+        found = resolve_unconfirmed(flag, resolution, sync, duration, cues=choice.cues, heard=heard, pad=pad)
+        detections += found
+        entry: dict[str, Any] = {"cue": flag.cue.index, "text": flag.cue.text, "resolution": resolution}
+        if resolution == "estimate" and found:
+            entry["placed_by"] = sorted({placed_by(d) for d in found})
+        report["unconfirmed"].append(entry)
     detections = attribute(dedupe(detections), flags, sync, pad)
     return GuidedResult(detections, words, model, report, choice, heard)

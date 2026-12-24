@@ -153,26 +153,65 @@ def test_unconfirmed_masked_word_is_estimated_after_a_wider_look(tmp_path: Path)
     heard = spoken(**{"Get the f*** out of my orchard now": "Get the frick out of my orchard now"})
     run = Run(tmp_path, words=heard, **{"analysis.strategy": "targeted"})
     _, report = run.process(source)
-    assert report["confirmation"] == {"strong_flags": 2, "confirmed": 1}
-    assert report["windows"]["expanded"] == 1
+    assert report["confirmation"] == {"strong_flags": 2, "confirmed": 1, "confirmed_with_subtitles": 0}
+    assert (report["windows"]["expanded"], report["windows"]["prompted"]) == (1, 1)
     assert report["unconfirmed"] == [
-        {"cue": 4, "text": "Get the f*** out of my orchard now", "resolution": "estimate"}
+        {
+            "cue": 4,
+            "text": "Get the f*** out of my orchard now",
+            "resolution": "estimate",
+            "placed_by": ["heard words"],
+        }
     ]
     estimate = next(d for d in report["detections"] if d["source"] == "estimate")
-    # "f***" is characters 8-12 of 34, spread over the cue (30.2-33.2 s after sync), widened by 0.3 s
-    assert estimate["start"] == pytest.approx(30.2 + 3 * 8 / 34 - 0.3, abs=0.03)
+    # Both guesses, widened by 0.3 s, since they meet: where "frick" was heard instead (the third of
+    # eight words over 30.2-32.7 s), and characters 8-12 of 34 spread over the cue (30.2-33.2 s).
+    frick = next(w for w in heard if w.text.strip() == "frick")
+    assert estimate["start"] == pytest.approx(frick.start - 0.3, abs=0.03)
     assert estimate["end"] == pytest.approx(30.2 + 3 * 12 / 34 + 0.3, abs=0.03)
-    assert (estimate["heard"], estimate["cue"]) == ("f***", 4)
-    assert len(run.main.calls) == 4  # three windows, then the wider re-check
+    assert (estimate["heard"], estimate["cue"], estimate["confidence"]) == ("f***", 4, 0.4)
+    assert len(run.main.calls) == 5  # three windows, the wider re-check, then the one with the subtitles
+
+
+def test_a_word_heard_once_told_the_line_is_confirmed(tmp_path: Path) -> None:
+    source = clip(tmp_path)
+    line = "Get the f*** out of my orchard now"
+    heard = spoken(**{line: "Get the frick out of my orchard now"})
+    run = Run(tmp_path, words=heard, **{"analysis.strategy": "targeted"})
+    run.main.told = {"Get the fuck out of my orchard now": spoken()}  # the masked word spelled out
+    _, report = run.process(source)
+    assert report["confirmation"] == {"strong_flags": 2, "confirmed": 1, "confirmed_with_subtitles": 1}
+    assert report["unconfirmed"] == []
+    assert [(d["heard"], d["cue"], d["source"]) for d in report["detections"]] == [
+        ("hell", 2, "asr"),
+        ("fuck", 4, "asr"),
+    ]
+    told = run.main.calls[-1]
+    assert told["prompt"] == run.main.calls[0]["prompt"] + " Get the fuck out of my orchard now"
+
+    # A second run needs no model: the re-check with the subtitles is cached too.
+    again = Run(tmp_path, words=heard, **{"analysis.strategy": "targeted"})
+    _, cached = again.process(source)
+    assert again.main.calls == [] and cached["detections"] == report["detections"]
+    assert cached["transcription"]["from_cache"] == "all"
+
+    # Other subtitles are another prompt: their re-check is not served from this one.
+    edited = Run(tmp_path, words=heard, **{"analysis.strategy": "targeted"})
+    (tmp_path / "movie.en.srt").write_text(SUBTITLES.replace("orchard now", "orchard, now!"), "utf-8")
+    edited.process(source)
+    assert len(edited.main.calls) == 1 and "orchard, now!" in str(edited.main.calls[0]["prompt"])
 
 
 def test_unconfirmed_words_can_be_skipped(tmp_path: Path) -> None:
     source = clip(tmp_path)
     heard = spoken(**{"Get the f*** out of my orchard now": "Get the frick out of my orchard now"})
     settings = {"analysis.strategy": "targeted", "analysis.targeted.on_unconfirmed": "skip"}
-    _, report = Run(tmp_path, words=heard, **settings).process(source)
+    run = Run(tmp_path, words=heard, **settings)
+    _, report = run.process(source)
     assert [d["heard"] for d in report["detections"]] == ["hell"]
     assert report["unconfirmed"][0]["resolution"] == "skip"
+    assert "prompted" not in report["windows"]  # told the line, Whisper might hear a word not said
+    assert len(run.main.calls) == 4
 
 
 def test_mostly_unconfirmed_flags_escalate_to_full(tmp_path: Path) -> None:

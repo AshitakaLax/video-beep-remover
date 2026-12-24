@@ -12,6 +12,10 @@ The first release: the complete v1 of [the design](https://github.com/AshitakaLa
 
 - A configurable word list with categories, wildcards, phrases, an allow list and masked spellings such as `f***` (`[lexicon]`). A word in a term can list alternatives, as in `rocket in my|your pocket`.
 - Word files (`lexicon.files`) add to the built-in list: a file named after a category, such as `sexual.txt`, adds its terms to that category, and any other file is a category of its own.
+- A listed word matches with a contraction too: `hell` matches "hell's".
+- The built-in list adds "goddammit", "goddam", "sonuvabitch", "prick", "bollocks", "arsehole", "slut", "whore", "arse", "bugger" and "douche". A new `exclamations` category, off by default, holds "Jesus!", "Christ" and "My God" said on their own; "prick" and those exclamations are in `context.ambiguous`.
+- A listed word the subtitles show and the audio doesn't confirm is looked for once more with the subtitle line in Whisper's prompt, unless `on_unconfirmed = "skip"`. The report counts what this confirmed (`confirmation.confirmed_with_subtitles`, `windows.prompted`). Its transcripts are cached apart, per subtitle file. Words heard this way are not counted as heard by context analysis.
+- An estimated word is also placed among the words heard around it. Where that and its position in the cue's text agree, both are muted; where they don't, as in a subtitle holding two lines, the heard words decide. The report says which placed it (`unconfirmed[].placed_by`).
 - Speech recognition with faster-whisper, on an NVIDIA GPU or the CPU; the `[gpu]` extra installs the CUDA libraries it needs on Linux. On Windows it uses those of PyTorch's CUDA build, with nothing added to `PATH`, and they keep the cuDNN copy faster-whisper's library ships from breaking PyTorch's.
 - Three strategies:
   - `hybrid` (the default) transcribes around subtitle lines with listed words, plus any speech no subtitle covers.

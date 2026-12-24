@@ -3,13 +3,17 @@ import tempfile
 import time
 from pathlib import Path
 
+import numpy as np
 import pytest
 
-from video_beep_remover.asr.base import build_prompt
+from video_beep_remover import guided
+from video_beep_remover.asr.base import Clip, build_prompt
 from video_beep_remover.asr.faster_whisper import resolve_anchor_model, resolve_model
 from video_beep_remover.config.schema import Category, LexiconConfig, TranscriptionConfig
 from video_beep_remover.detect.lexicon import compile_lexicon
+from video_beep_remover.detect.planner import FlaggedCue, FlaggedWord
 from video_beep_remover.errors import ConfigError
+from video_beep_remover.models import Cue, Detection, SyncModel
 from video_beep_remover.outputs import resolve_output
 from video_beep_remover.pipeline import KEEP_MARKER, STALE_AFTER_S, remove_stale_workdirs
 
@@ -104,3 +108,98 @@ def test_temporary_folders_that_dead_runs_left_are_swept() -> None:
     os.utime(folders["vbr-busy"] / "audio.f32")  # still being written
     assert remove_stale_workdirs() == 1
     assert sorted(p.name for p in temp.iterdir()) == ["other-old", "vbr-busy", "vbr-kept"]
+
+
+def _guided_context(prompt: str | None) -> "guided.Context":
+    from video_beep_remover.config.schema import Config
+    from video_beep_remover.ui import NullUI
+
+    lexicon = compile_lexicon(LexiconConfig(categories={"strong": Category(terms=["*fuck*", "*shit*"])}))
+    return guided.Context(
+        config=Config(),
+        lexicon=lexicon,
+        prompt=prompt,
+        ui=NullUI(),
+        ff=None,  # type: ignore[arg-type]
+        transcriber=lambda role: (None, None),  # type: ignore[arg-type,return-value]
+        detect_speech=lambda audio, on_progress=None: [],
+    )
+
+
+def test_the_subtitle_prompt_spells_out_masked_words() -> None:
+    cues = [Cue(1, 1.0, 2.0, "Get the F***ing truck!"), Cue(2, 3.0, 4.0, "Oh, sh*t...\nnot again (f***)")]
+    context = _guided_context("Fuck, shit.")
+    assert (
+        guided.subtitle_prompt(context, cues)
+        == "Fuck, shit. Get the Fucking truck! Oh, shit not again (fuck)"
+    )
+    # Masks that hide no letter, and words the list does not know, stay as they are.
+    unknown = [Cue(1, 1.0, 2.0, "You *** b*****d")]
+    assert guided.subtitle_prompt(_guided_context(None), unknown) == "You *** b*****d"
+    assert guided.subtitle_prompt(_guided_context(None), []) is None
+
+
+def test_clips_with_their_own_prompts_go_to_the_model_by_prompt() -> None:
+    from helpers import FakeTranscriber, say
+
+    model = FakeTranscriber(say("one two three four", 0.0, 4.0))
+    clips = [Clip(start, np.zeros(16_000, np.float32)) for start in (0.0, 1.0, 2.0, 3.0)]
+    done: list[float] = []
+    heard = guided._transcribe(_guided_context(None), model, clips, ["a", None, "a", "b"], done.append)
+    assert [[w.text.strip() for w in words] for words in heard] == [["one"], ["two"], ["three"], ["four"]]
+    assert [(call["start"], call["prompt"]) for call in model.calls] == [
+        (0.0, "a"),
+        (2.0, "a"),
+        (1.0, None),
+        (3.0, "b"),
+    ]
+    assert done == [1.0, 2.0, 3.0, 4.0]  # progress over all the clips, never back
+
+
+@pytest.mark.parametrize(
+    ("token", "word"),
+    [("f***", "fuck"), ("f***ing", "fucking"), ("sh*t", "shit"), ("***", None), ("d**n", None)],
+)
+def test_masked_tokens_are_spelled_out_from_the_enabled_words(token: str, word: str | None) -> None:
+    lexicon = compile_lexicon(
+        LexiconConfig(
+            categories={
+                "strong": Category(terms=["*fuck*", "*shit*"]),
+                "mild": Category(enabled=False, terms=["damn"]),
+            }
+        )
+    )
+    assert lexicon.unmask(token) == word
+
+
+def test_the_re_check_told_the_line_confirms_only_the_words_it_heard() -> None:
+    two = FlaggedCue(
+        Cue(1, 10.0, 12.0, "Fucking hell, man"),
+        frozenset({"lexicon"}),
+        (FlaggedWord(0, 7, "fuck*", "strong"), FlaggedWord(8, 12, "hell", "mild")),
+    )
+    masked = FlaggedCue(
+        Cue(2, 12.5, 14.0, "Get the f*** out"), frozenset({"masked"}), (FlaggedWord(8, 12, "f***", "masked"),)
+    )
+
+    def heard(start: float, term: str) -> Detection:
+        return Detection(start, start + 0.3, term, term, "strong", 0.9)
+
+    def words(flags: list[FlaggedCue]) -> list[tuple[int, list[str]]]:
+        return [(flag.cue.index, [word.term for word in flag.words]) for flag in flags]
+
+    sync, pad = SyncModel(), 1.0
+    assert words(guided.unheard_words([two, masked], [], sync, pad)) == [
+        (1, ["fuck*", "hell"]),
+        (2, ["f***"]),
+    ]
+    # "hell" alone: "Fucking" is still to estimate, and the cue after it is untouched by the detection
+    # its padding reaches.
+    assert words(guided.unheard_words([two, masked], [heard(11.0, "hell")], sync, pad)) == [
+        (1, ["fuck*"]),
+        (2, ["f***"]),
+    ]
+    # The masked word takes what no word of its term claims, and a cue counts each detection once.
+    found = [heard(10.2, "fuck*"), heard(11.0, "hell"), heard(13.2, "fuck*")]
+    assert words(guided.unheard_words([two, masked], found, sync, pad)) == []
+    assert words(guided.unheard_words([two, masked], found[1:], sync, pad)) == [(1, ["fuck*"])]

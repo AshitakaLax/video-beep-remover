@@ -226,3 +226,45 @@ def test_the_built_in_sexual_list(tmp_path: Path, line: str, found: str | None) 
     lexicon = compile_lexicon(config.lexicon, only=["sexual"])
     tokens = [Token.from_raw(raw) for raw, _, _ in split_words(line)]
     assert [match.term for match in find_matches(lexicon, tokens)] == ([found] if found else [])
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        ("What the hell's going on?", ["hell"]),  # a contraction hides the word
+        ("Goddammit, not again.", ["goddammit|goddamit"]),
+        ("Goddam it all.", ["goddam"]),
+        ("It's a God-damned mess.", ["goddamn*"]),
+        ("Bugger off, you prick.", ["bugger|buggers|buggered", "prick|pricks"]),
+        ("What a load of bollocks.", ["bollocks"]),
+        ("He's a right arsehole.", ["*arsehole*"]),
+        ("Get your arse over here.", ["arse|arses"]),
+        ("Jesus, look at that.", []),  # the exclamations category is off by default
+        ("Oh my God!", ["oh my [god]"]),
+        ("He'll be fine. I'd go. They're here.", []),
+        ("The arsenal is full of arsenic.", []),
+    ],
+)
+def test_the_built_in_word_list(tmp_path: Path, line: str, found: list[str]) -> None:
+    lexicon = compile_lexicon(load_config(None, env={}, cwd=tmp_path).config.lexicon)
+    tokens = [Token.from_raw(raw) for raw, _, _ in split_words(line)]
+    assert [match.term for match in find_matches(lexicon, tokens)] == found
+
+
+@pytest.mark.parametrize(
+    ("line", "found"),
+    [
+        ("Jesus!", ["jesus"]),
+        ("Christ, not again.", ["christ"]),
+        ("My God, look at that.", ["my|oh|good [god]"]),
+        ("Oh my God!", ["oh my [god]"]),  # the longer religious phrase wins
+        ("For God's sake, stop.", ["for god's|gods sake"]),
+        ("Jesus Christ!", ["jesus christ"]),
+        ("Thank God you're here.", []),
+    ],
+)
+def test_the_built_in_exclamations(tmp_path: Path, line: str, found: list[str]) -> None:
+    config = load_config(None, env={}, cwd=tmp_path).config
+    lexicon = compile_lexicon(config.lexicon, only=["religious", "exclamations"])
+    tokens = [Token.from_raw(raw) for raw, _, _ in split_words(line)]
+    assert [match.term for match in find_matches(lexicon, tokens)] == found
